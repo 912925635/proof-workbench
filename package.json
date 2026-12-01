@@ -1,6 +1,6 @@
 {
   "name": "qmd-prover",
-  "version": "0.1.0",
+  "version": "0.2.0-beta.1",
   "description": "A Quarto-based agentic mathematical proof workflow",
   "type": "module",
   "bin": {
@@ -13,9 +13,9 @@
     "skills/qmd-prover/SKILL.md"
   ],
   "scripts": {
-    "build": "tsc --project tsconfig.build.json",
+    "build": "tsc --project tsconfig.build.json && node --import tsx tooling/build-windows-supervisor.mjs",
     "typecheck": "tsc --project tsconfig.json --noEmit",
-    "test": "npm run build && tsc --project tsconfig.fixtures.json && node --import tsx --test tests/*.test.ts",
+    "test": "npm run build && tsc --project tsconfig.fixtures.json && node tooling/run-tests.mjs",
     "prepare": "npm run build",
     "install:tool": "npm install --global .",
     "install:dev": "npm run build && npm link"

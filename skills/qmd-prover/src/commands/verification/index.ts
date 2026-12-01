@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { readJson } from '../../core/infrastructure/files.js';
-import { auxLayout } from '../../core/infrastructure/aux.js';
+import { auxLayout } from '../../core/infrastructure/auxiliary.js';
 import { SCHEMA_VERSION, hasErrorCode } from '../../core/shared/core.js';
 import type { Diagnostic, JsonObject, OperationResult } from '../../core/shared/types.js';
 
@@ -34,6 +34,7 @@ export async function listVerifications(root: string): Promise<OperationResult> 
     target: typeof record.target === 'string' ? record.target : null,
     outcome: typeof record.outcome === 'string' ? record.outcome : typeof record.verdict === 'string' ? record.verdict : null,
     verified_at: typeof record.verified_at === 'string' ? record.verified_at : null,
+    ...(typeof record.attempt_id === 'string' ? { attempt_id: record.attempt_id } : {}),
     file
   })).sort((left, right) => left.submission_id.localeCompare(right.submission_id));
   return { schema_version: SCHEMA_VERSION, operation: 'verification-list', ok: diagnostics.length === 0, submissions, diagnostics };

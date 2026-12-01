@@ -289,15 +289,36 @@ tools:
 fall back to `PATH`.
 
 **Decide the verifier up front.** As an early step, decide whether proofs will be independently
-checked, and set a backend *before* your first inspection:
+checked, and set a backend *before* your first inspection.
+
+**Local initialization preference: explicit model and effort.** For this skill installation,
+the user-selected default for a new AI-audit project is Codex with `gpt-6.1-sol` and `max`.
+After an authorized initialization, write these values explicitly into that project's
+`.qmd-prover/config.yml` before its first AI inspection; the user need not enter them again.
+An explicit user choice for the current task takes precedence over this preference.
 
 ```yaml
 verification:
-  backend: claude        # or: codex
-  executable: ""         # path to the claude/codex CLI; blank uses PATH
-  model: ""              # "" lets the CLI use its own default model
-  effort: high           # low | medium | high | xhigh | max
+  backend: codex
+  executable: ""         # path to the codex CLI; blank uses PATH
+  model: gpt-6.1-sol
+  effort: max
 ```
+
+This is a skill-guided project setup preference, not an engine-wide default or an instruction
+to initialize projects without authorization. The engine's scaffold still defaults to
+`backend: none`, `model: ""`, and `effort: high`; an empty model inherits the selected CLI's
+default and therefore does not pin a model.
+
+For an existing project, read and reuse its configuration instead of reinitializing it.
+Preserve a different explicitly chosen project profile; surface any difference from the
+requested profile before AI inspection rather than silently running it or overwriting it.
+For an authorized AI audit with unset model/effort, apply the profile above unless the user
+has chosen another one. A deliberately machine-only project remains machine-only until AI
+auditing is authorized. Before the first AI call, confirm the effective backend, model and
+effort, including any `QMD_PROVER_VERIFIER` override, and state them to the user. If the selected
+model or effort cannot be used, report the failure; do not silently fall back to a default
+model or lower effort.
 
 qmd-prover ships the `claude` and `codex` adapters, so no external verifier script is needed. The
 selected CLI must be installed and authenticated. Re-run `doctor` until the verifier reads
@@ -534,6 +555,21 @@ Exact semantics for every filter, and the failure behavior of each command, are 
 
 ## Auditing caches and reading verdicts
 
+### Session provenance and manuscript alignment
+
+Use `qmd-prover workbench sessions list/show` to read retained verifier sessions and
+`workbench sources bind/status/review` to bind TeX statements and proofs to QMD.
+Read [references/workbench.md](references/workbench.md) for exact commands and manifests.
+Viewing and status commands invoke no model. Session `resume` only describes a launch
+unless `--launch` is explicit; resumed discussions cannot update mathematical verdicts.
+AI source-alignment review requires an explicit backend and model. Keep manuscript
+alignment, execution state and mathematical verification separate. Never describe a
+matching hash or alignment attestation as a mathematical proof.
+
+When comparing a QMD claim with its source, check the assumptions, quantifiers, boundary cases, and order of limits. If a discrepancy changes the claim, trace its dependents to identify which main results require review.
+
+`qmd-prover workbench render` creates the read-only local traceability page.
+
 ```bash
 qmd-prover check staleness            # which cached verdicts no longer apply, and why
 qmd-prover verification list          # discover retained submission IDs
@@ -564,6 +600,21 @@ project's semantic mathematics, under `.qmd-prover/generated/`. Project errors b
 is written unless `--allow-errors` is explicit — and artifacts written that way are flagged
 `artifacts_trustworthy: false`. qmd-prover never runs Quarto itself; use ordinary `quarto render` for
 final HTML, PDF, or other output, and only when Quarto is available.
+
+Run the command for the requested output format from the book project root:
+
+```bash
+# Generate the HTML proof book
+quarto render --to html --no-execute
+
+# Export the proof book as LaTeX source
+quarto render --to latex --no-execute
+
+# Generate the PDF (new projects retain the LaTeX source)
+quarto render --to pdf --no-execute
+```
+
+For a PDF of the book, render the QMD project. If the user asks to print a specific HTML file, print that file. When checking an export, start from the source book and verify that each proof citation appears at the corresponding step and points to the same result. Preserve the source language, chapter order, and numbering when exporting the book as a whole.
 
 The `_quarto.yml` that `init` scaffolds renders the project as a Quarto book into
 `.qmd-prover/site/book`. Keep that layout: a book is the only Quarto layout in which result numbering

@@ -67,7 +67,24 @@ export type Command =
   | { kind: 'dependency'; sub: 'search'; query?: string; filters: SearchFilters; print: boolean }
   | { kind: 'check'; sub: 'staleness'; print: boolean }
   | { kind: 'verification'; sub: 'list' }
-  | { kind: 'verification'; sub: 'show'; submissionId: string };
+  | { kind: 'verification'; sub: 'show'; submissionId: string }
+  | { kind: 'workbench'; action: 'sessions-list'; fact?: string }
+  | { kind: 'workbench'; action: 'sessions-show'; id: string; source: 'events' | 'rollout' }
+  | { kind: 'workbench'; action: 'sessions-resume'; id: string; launch: boolean }
+  | { kind: 'workbench'; action: 'sources-bind'; id: string; manifest: string }
+  | { kind: 'workbench'; action: 'sources-status'; fact?: string }
+  | { kind: 'workbench'; action: 'sources-review'; id: string; settings: { evidence?: string; backend?: string; model?: string; effort?: string; executable?: string } }
+  | { kind: 'workbench'; action: 'history-fact'; id: string }
+  | { kind: 'workbench'; action: 'history-compare'; left: string; right: string }
+  | { kind: 'workbench'; action: 'costs'; runId?: string; rates?: string }
+  | { kind: 'workbench'; action: 'jobs-plan'; scope: 'project' | 'fact'; fact?: string; save?: string }
+  | { kind: 'workbench'; action: 'jobs-run'; file: string; jobs: number; recheck: boolean }
+  | { kind: 'workbench'; action: 'jobs-status'; id: string }
+  | { kind: 'workbench'; action: 'jobs-recover'; reason: string }
+  | { kind: 'workbench'; action: 'jobs-control'; id: string; control: 'pause' | 'resume' | 'cancel' }
+  | { kind: 'workbench'; action: 'jobs-retry'; id: string }
+  | { kind: 'workbench'; action: 'watch'; id?: string }
+  | { kind: 'workbench'; action: 'render' };
 
 /** Every `dependency` operation name — the `sub` of the dependency variants. */
 type DependencyOperation = Extract<Command, { kind: 'dependency' }>['sub'];
@@ -324,6 +341,79 @@ function parseVerification(rest: string[]): Command {
   throw new Error('verification requires the list or show subcommand. Run qmd-prover help verification.');
 }
 
+function parseWorkbench(rest: string[]): Command {
+  const [group, sub, ...tail] = rest;
+  if (group === 'render' && sub === undefined) return { kind: 'workbench', action: 'render' };
+  if (group === 'watch' && tail.length === 0 && (sub === undefined || !sub.startsWith('--'))) return { kind: 'workbench', action: 'watch', id: sub };
+  if (group === 'history' && sub === 'fact' && tail.length === 1) return { kind: 'workbench', action: 'history-fact', id: tail[0] };
+  if (group === 'history' && sub === 'compare' && tail.length === 2) return { kind: 'workbench', action: 'history-compare', left: tail[0], right: tail[1] };
+  if (group === 'costs') {
+    const parsed = optionValues([sub, ...tail].filter((value): value is string => value !== undefined), new Set(['rates']), new Set());
+    if (parsed.positionals.length > 1) throw new Error('costs accepts optional RUN_ID and --rates FILE');
+    return { kind: 'workbench', action: 'costs', runId: parsed.positionals[0], rates: optionString(parsed.options.rates) };
+  }
+  if (group === 'jobs' && sub === 'plan') {
+    const parsed = optionValues(tail, new Set(['save']), new Set());
+    const [scope, fact] = parsed.positionals;
+    if (scope !== 'project' && !(scope === 'fact' && fact && parsed.positionals.length === 2)) throw new Error('jobs plan requires project or fact @ID');
+    if (scope === 'project' && parsed.positionals.length !== 1) throw new Error('jobs plan project accepts no fact');
+    return { kind: 'workbench', action: 'jobs-plan', scope, fact, save: optionString(parsed.options.save) };
+  }
+  if (group === 'jobs' && sub === 'run') {
+    const parsed = optionValues(tail, new Set(['jobs']), new Set(['recheck']));
+    if (parsed.positionals.length !== 1) throw new Error('jobs run requires PLAN_FILE');
+    const jobs = parsed.options.jobs === undefined ? 1 : Number(parsed.options.jobs);
+    if (!Number.isInteger(jobs) || jobs < 1 || jobs > 3) throw new Error('--jobs must be 1, 2 or 3');
+    return { kind: 'workbench', action: 'jobs-run', file: parsed.positionals[0], jobs, recheck: parsed.options.recheck === true };
+  }
+  if (group === 'jobs' && sub === 'status' && tail.length === 1) return { kind: 'workbench', action: 'jobs-status', id: tail[0] };
+  if (group === 'jobs' && (sub === 'pause' || sub === 'resume' || sub === 'cancel') && tail.length === 1) return { kind: 'workbench', action: 'jobs-control', id: tail[0], control: sub };
+  if (group === 'jobs' && sub === 'retry' && tail.length === 1) return { kind: 'workbench', action: 'jobs-retry', id: tail[0] };
+  if (group === 'jobs' && sub === 'recover') {
+    const parsed = optionValues(tail, new Set(['reason']), new Set());
+    const reason = optionString(parsed.options.reason);
+    if (parsed.positionals.length || !reason?.trim()) throw new Error('jobs recover requires --reason TEXT');
+    return { kind: 'workbench', action: 'jobs-recover', reason };
+  }
+  if (group === 'sessions' && sub === 'list') {
+    const parsed = optionValues(tail, new Set(['fact']), new Set());
+    if (parsed.positionals.length) throw new Error('sessions list accepts only --fact');
+    return { kind: 'workbench', action: 'sessions-list', fact: optionString(parsed.options.fact) };
+  }
+  if (group === 'sessions' && sub === 'show') {
+    const parsed = optionValues(tail, new Set(['source']), new Set());
+    if (parsed.positionals.length !== 1) throw new Error('sessions show requires an attempt ID');
+    const source = enumOption('source', optionString(parsed.options.source), ['events', 'rollout']) ?? 'events';
+    return { kind: 'workbench', action: 'sessions-show', id: parsed.positionals[0], source: source as 'events' | 'rollout' };
+  }
+  if (group === 'sessions' && sub === 'resume') {
+    const parsed = optionValues(tail, new Set(), new Set(['launch']));
+    if (parsed.positionals.length !== 1) throw new Error('sessions resume requires an attempt ID');
+    return { kind: 'workbench', action: 'sessions-resume', id: parsed.positionals[0], launch: parsed.options.launch === true };
+  }
+  if (group === 'sources' && sub === 'bind') {
+    const parsed = optionValues(tail, new Set(['manifest']), new Set());
+    const manifest = optionString(parsed.options.manifest);
+    if (parsed.positionals.length !== 1 || !manifest) throw new Error('sources bind requires @ID --manifest FILE');
+    return { kind: 'workbench', action: 'sources-bind', id: parsed.positionals[0], manifest };
+  }
+  if (group === 'sources' && sub === 'status') {
+    if (tail.length > 1 || tail.some((value) => value.startsWith('--'))) throw new Error('sources status accepts only an optional fact ID');
+    return { kind: 'workbench', action: 'sources-status', fact: tail[0] };
+  }
+  if (group === 'sources' && sub === 'review') {
+    const parsed = optionValues(tail, new Set(['evidence', 'backend', 'model', 'effort', 'executable']), new Set());
+    const settings = Object.fromEntries(Object.entries(parsed.options).map(([key, value]) => [key, String(value)]));
+    if (parsed.positionals.length !== 1) throw new Error('sources review requires a binding ID');
+    if (settings.evidence) {
+      if (Object.keys(settings).length !== 1) throw new Error('--evidence cannot be combined with AI options');
+    } else if (settings.backend !== 'codex' || !settings.model) throw new Error('sources review requires --evidence FILE or --backend codex --model MODEL');
+    if (settings.effort) enumOption('effort', settings.effort, ['low', 'medium', 'high', 'xhigh', 'max']);
+    return { kind: 'workbench', action: 'sources-review', id: parsed.positionals[0], settings };
+  }
+  throw new Error('Run qmd-prover help workbench for supported commands');
+}
+
 function parseRender(rest: string[]): Command {
   if (rest.some((item) => item !== '--allow-errors') || rest.filter((item) => item === '--allow-errors').length > 1) {
     throw new Error('render accepts only optional --allow-errors');
@@ -349,6 +439,7 @@ export function parseCommand(args: string[]): Command {
     case 'dependency': return parseDependency(rest);
     case 'check': return parseCheck(rest);
     case 'verification': return parseVerification(rest);
+    case 'workbench': return parseWorkbench(rest);
     case 'render': return parseRender(rest);
     default: throw new Error(`Unknown command: ${command}. Run qmd-prover help.`);
   }

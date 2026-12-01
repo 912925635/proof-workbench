@@ -1,5 +1,11 @@
 # qmd-prover
 
+This fork adds experimental [shadow proof decomposition and faithfulness
+review](docs/designs/proof-review-shadow.md). The checkout-only tooling produces
+separate reports; preparation does not verify a proof or change the upstream
+engine's verdicts. The original project is
+[powergiant/qmd-prover](https://github.com/powergiant/qmd-prover).
+
 qmd-prover is an add-on for your AI coding assistant — **Claude Code** or **Codex** — that helps it
 write and check real mathematics. It sets up a discipline for writing proofs, and then checks that the discipline was followed.
 
@@ -391,6 +397,24 @@ examples/                a worked example project
 The `bin` in `package.json` maps the `qmd-prover` command to `skills/qmd-prover/scripts/qmd-prover.js`,
 so `npm install -g .` (or `npm link`, which is equivalent here) puts it on the `PATH`.
 
+## Proof review workbench
+
+The workbench records Codex session IDs and execution events alongside verification
+records. It can bind TeX labels or byte spans to QMD facts, detect source drift, and retain
+separate human or explicitly requested AI alignment evidence. It also provides frozen
+verification plans, a local 1–3 worker queue, retained attempt history, task control and
+read-only usage reports. Session metadata does not change mathematical cache keys;
+manuscript alignment does not grant mathematical verdicts.
+See the [workbench command guide](skills/qmd-prover/references/workbench.md).
+
+```powershell
+qmd-prover workbench sessions list
+qmd-prover workbench sources status
+qmd-prover workbench jobs plan project --save review-plan.json
+qmd-prover workbench jobs run review-plan.json --jobs 2
+qmd-prover workbench render
+```
+
 ## Development
 
 ```bash
@@ -398,6 +422,13 @@ npm install
 npm run typecheck
 npm test        # AST-producing Pandoc adapter + mock verifiers; no real Pandoc or credentials needed
 ```
+
+On Windows, the build also compiles the checkout-only Shadow Review Job helper
+with the system .NET Framework 4.x C# compiler. It writes the helper to
+`%LOCALAPPDATA%/qmd-prover/shadow-runtime/<source-sha256>/windows-job.exe`;
+Linux builds do not need this helper or a C# compiler. The Windows launcher uses
+native argv and a kill-on-close Job Object without changing PowerShell execution
+policy. Paths and Node-based test adapters support both Windows and POSIX hosts.
 
 `npm install -g .` (or `npm link`) installs the `qmd-prover` engine on the `PATH`; `qmd-prover
 install [--global] [--codex]` then copies the docs-only skill into the assistant's skills directory.

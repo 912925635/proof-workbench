@@ -2,7 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { readExternalPolicy } from '../../core/infrastructure/external.js';
 import { atomicWrite, exists, relativePosix } from '../../core/infrastructure/files.js';
-import { auxLayout, scaffoldAux, withWriteLock } from '../../core/infrastructure/aux.js';
+import { auxLayout, scaffoldAux, withWriteLock } from '../../core/infrastructure/auxiliary.js';
 import { readCanonicalContract } from '../../core/infrastructure/contract.js';
 import { SCHEMA_VERSION } from '../../core/shared/core.js';
 import type { JsonObject, OperationResult } from '../../core/shared/types.js';
@@ -122,6 +122,8 @@ function quartoConfig(root: string, files: string[]): string {
     `format:`,
     `  html:`,
     `    toc: true`,
+    `  pdf:`,
+    `    keep-tex: true`,
     ``,
     `crossref:`,
     `  chapters: true`,

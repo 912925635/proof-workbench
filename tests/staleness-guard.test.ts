@@ -56,6 +56,10 @@ test('status projection refuses to write onto bytes that changed after compilati
   const file = path.join(root, 'work.qmd');
   const original = result('lem-projection-guard', 'A guarded claim.', { proofText: 'An argument.' });
   await writeFile(file, original);
+  const previousPandoc = process.env.QMD_PROVER_PANDOC;
+  // Require the explicitly selected parser for the freshness recompile too.
+  // Even a system Pandoc must not hide a dropped CompilerOptions argument.
+  process.env.QMD_PROVER_PANDOC = path.join(root, 'missing-fallback-pandoc');
   process.env.QMD_PROVER_VERIFIER = verifier;
   try {
     // Control: with the bytes untouched, the verdict is projected as a status attribute.
@@ -72,9 +76,12 @@ test('status projection refuses to write onto bytes that changed after compilati
     const runBefore = await verifyFacts(compilationBefore, contextBefore, options);
     const edited = original.replace('An argument.', 'A rewritten argument.');
     await writeFile(file, edited);
-    await writeStatusProjection(compilationBefore, runBefore, options);
+    const issues = await writeStatusProjection(compilationBefore, runBefore, options);
+    assert.deepEqual(issues, [{ file: 'work.qmd', reason: 'source-bytes-changed' }]);
     assert.equal(await readFile(file, 'utf8'), edited);
   } finally {
+    if (previousPandoc === undefined) delete process.env.QMD_PROVER_PANDOC;
+    else process.env.QMD_PROVER_PANDOC = previousPandoc;
     delete process.env.QMD_PROVER_VERIFIER;
   }
 });
