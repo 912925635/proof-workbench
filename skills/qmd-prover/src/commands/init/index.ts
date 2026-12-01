@@ -122,6 +122,8 @@ function quartoConfig(root: string, files: string[]): string {
     `format:`,
     `  html:`,
     `    toc: true`,
+    `  pdf:`,
+    `    keep-tex: true`,
     ``,
     `crossref:`,
     `  chapters: true`,
