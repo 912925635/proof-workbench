@@ -96,6 +96,8 @@ function quartoConfig(root, files) {
         `format:`,
         `  html:`,
         `    toc: true`,
+        `  pdf:`,
+        `    keep-tex: true`,
         ``,
         `crossref:`,
         `  chapters: true`,
