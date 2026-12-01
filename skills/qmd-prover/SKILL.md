@@ -565,6 +565,9 @@ unless `--launch` is explicit; resumed discussions cannot update mathematical ve
 AI source-alignment review requires an explicit backend and model. Keep manuscript
 alignment, execution state and mathematical verification separate. Never describe a
 matching hash or alignment attestation as a mathematical proof.
+
+When comparing a QMD claim with its source, check the assumptions, quantifiers, boundary cases, and order of limits. If a discrepancy changes the claim, trace its dependents to identify which main results require review.
+
 `qmd-prover workbench render` creates the read-only local traceability page.
 
 ```bash
@@ -597,6 +600,21 @@ project's semantic mathematics, under `.qmd-prover/generated/`. Project errors b
 is written unless `--allow-errors` is explicit — and artifacts written that way are flagged
 `artifacts_trustworthy: false`. qmd-prover never runs Quarto itself; use ordinary `quarto render` for
 final HTML, PDF, or other output, and only when Quarto is available.
+
+Run the command for the requested output format from the book project root:
+
+```bash
+# Generate the HTML proof book
+quarto render --to html --no-execute
+
+# Export the proof book as LaTeX source
+quarto render --to latex --no-execute
+
+# Generate the PDF (new projects retain the LaTeX source)
+quarto render --to pdf --no-execute
+```
+
+For a PDF of the book, render the QMD project. If the user asks to print a specific HTML file, print that file. When checking an export, start from the source book and verify that each proof citation appears at the corresponding step and points to the same result. Preserve the source language, chapter order, and numbering when exporting the book as a whole.
 
 The `_quarto.yml` that `init` scaffolds renders the project as a Quarto book into
 `.qmd-prover/site/book`. Keep that layout: a book is the only Quarto layout in which result numbering
