@@ -86,7 +86,10 @@ export async function renderWorkbench(root, options = {}) {
         }
         rows.push(`<tr><td>${escape(session.fact_id)}</td><td>${escape(session.backend)}</td><td>${escape(session.requested_model)}</td><td>${escape(session.requested_effort)}</td><td>${escape(math.get(String(session.fact_id)) ?? '无当前数学快照')}</td><td>${escape(session.sealed === false ? '未封存（运行中或已中断）' : session.state)}</td><td>${escape(session.session_id)}</td><td>${link}</td></tr>`);
     }
-    const bindingRows = sources.bindings.map((binding) => `<tr><td>${escape(binding.fact_id)}</td><td>${escape(binding.binding_id)}</td><td>${escape(binding.binding_status)}</td><td>${escape(binding.error ?? JSON.stringify(binding.unresolved))}</td></tr>`).join('');
+    const bindingRows = sources.bindings.map((binding) => {
+        const manuscript = binding.manuscript_review;
+        return `<tr><td>${escape(binding.fact_id)}</td><td>${escape(binding.binding_id)}</td><td>${escape(binding.binding_status)}</td><td>${escape(manuscript?.status ?? 'unavailable')}</td><td>${escape(manuscript?.attribution ?? 'unverified')}</td><td>${escape(binding.error ?? JSON.stringify(binding.unresolved))}</td></tr>`;
+    }).join('');
     const executionByAttempt = new Map(sessions.sessions.filter((session) => typeof session.attempt_id === 'string').map((session) => [String(session.attempt_id), session]));
     const bindingsByFact = new Map();
     for (const binding of sources.bindings) {
@@ -118,7 +121,7 @@ export async function renderWorkbench(root, options = {}) {
         }
     }
     const output = path.join(auxLayout(root).generated, 'workbench.html');
-    const html = `<!doctype html><html lang="zh"><meta charset="utf-8"><title>证明审查追溯</title><style>body{font:16px system-ui;margin:2rem;line-height:1.6}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:.5rem;text-align:left;overflow-wrap:anywhere}pre{white-space:pre-wrap}a{color:#1565c0}</style><h1>证明审查追溯</h1><p>只读报告。执行状态、稿件一致性与数学状态分别记录。数学列来自当前有效快照；历史尝试不会被当作新的数学判定。会话操作在终端显式执行。</p><h2>任务</h2><table><tr><th>Run</th><th>目标</th><th>源版本</th><th>Run 状态</th><th>执行</th><th>提交</th><th>局部数学</th><th>全局数学</th><th>模型</th><th>会话</th><th>耗时 ms</th><th>已报告用量</th><th>重试来源</th><th>稿件状态</th><th>Attempt</th></tr>${runRows.join('')}</table><h2>执行与会话</h2><table><tr><th>目标</th><th>后端</th><th>配置模型</th><th>推理强度</th><th>当前数学状态</th><th>执行状态</th><th>会话 ID</th><th>记录</th></tr>${rows.join('')}</table><h2>稿件绑定</h2><table><tr><th>目标</th><th>绑定 ID</th><th>稿件状态</th><th>说明</th></tr>${bindingRows}</table><p>aligned 表示记录范围内的一致性审查，不表示数学证明通过。stale 不会自行清除数学缓存。</p></html>`;
+    const html = `<!doctype html><html lang="zh"><meta charset="utf-8"><title>证明审查追溯</title><style>body{font:16px system-ui;margin:2rem;line-height:1.6}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:.5rem;text-align:left;overflow-wrap:anywhere}pre{white-space:pre-wrap}a{color:#1565c0}</style><h1>证明审查追溯</h1><p>只读报告。执行状态、稿件一致性与数学状态分别记录。数学列来自当前有效快照；历史尝试不会被当作新的数学判定。会话操作在终端显式执行。</p><h2>任务</h2><table><tr><th>Run</th><th>目标</th><th>源版本</th><th>Run 状态</th><th>执行</th><th>提交</th><th>局部数学</th><th>全局数学</th><th>模型</th><th>会话</th><th>耗时 ms</th><th>已报告用量</th><th>重试来源</th><th>稿件状态</th><th>Attempt</th></tr>${runRows.join('')}</table><h2>执行与会话</h2><table><tr><th>目标</th><th>后端</th><th>配置模型</th><th>推理强度</th><th>当前数学状态</th><th>执行状态</th><th>会话 ID</th><th>记录</th></tr>${rows.join('')}</table><h2>稿件绑定</h2><table><tr><th>目标</th><th>绑定 ID</th><th>稿件状态</th><th>忠实性结论</th><th>归因</th><th>说明</th></tr>${bindingRows}</table><p>aligned 表示记录范围内的一致性审查，不表示数学证明通过。stale 不会自行清除数学缓存。</p></html>`;
     await atomicWrite(output, html);
     return { operation: 'workbench-render', ok: sessions.ok !== false, output: path.relative(root, output).split(path.sep).join('/'), session_count: rows.length,
         binding_count: sources.bindings.length, task_count: runRows.length, diagnostics: sessions.diagnostics };

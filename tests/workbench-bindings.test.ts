@@ -5,8 +5,9 @@ import test from 'node:test';
 import { bindSource, sourceStatus, reviewSource } from '../skills/qmd-prover/src/core/workbench/bindings.js';
 import { resolveSpan } from '../skills/qmd-prover/src/core/workbench/tex.js';
 import { inspectProject } from '../skills/qmd-prover/src/commands/inspect/index.js';
+import { renderWorkbench } from '../skills/qmd-prover/src/commands/workbench/index.js';
 import { readAttempt } from '../skills/qmd-prover/src/core/workbench/attempts.js';
-import { options, verifier } from './support.js';
+import { options, result, verifier } from './support.js';
 import { workbenchProject, fakeCodex, alignment, sessionId } from './workbench-support.js';
 import type { JsonObject } from '../skills/qmd-prover/src/core/shared/types.js';
 
@@ -178,4 +179,234 @@ test('moving a project and its source together preserves content-bound alignment
   const rows = (await sourceStatus(moved, undefined, options)).bindings as JsonObject[];
   assert.equal(rows[0].binding_status, 'aligned');
   assert.equal(rows[0].alignment_input_hash, binding.alignment_input_hash);
+});
+
+test('source-faithfulness scenarios 1-6: conversion error, silent repair, faithful flawed proof, drift, added assumption, normalization, and additions', async (t) => {
+  // 1. Correct TeX -> wrong equation/symbol in QMD (conversion error)
+  {
+    const f = await fixture(t);
+    process.env.QMD_PROVER_VERIFIER = verifier;
+    await writeFile(path.join(f.root, 'work.qmd'), result('lem-trace', 'For all $x$, $(x+1)^2 = x^2 - 2x + 1$.', { proofText: 'INVALID sign.' }));
+    const math = await inspectProject(f.root, options);
+    assert.equal(math.verification.global_rejected, 1);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    const badFinding = await attest(f.root, binding, {
+      statement_alignment: 'consistent', proof_coverage: 'complete', explanation: 'Contradictory.', issues: [],
+      findings: [{ kind: 'conversion_error', attribution: 'conversion', blocking: false, summary: 'Must block.' }]
+    });
+    await assert.rejects(reviewSource(f.root, String(binding.binding_id), { evidence: badFinding }, options), /blocking: true/);
+
+    const reviewed = await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, binding, {
+        statement_alignment: 'mismatch', proof_coverage: 'mismatch',
+        explanation: 'QMD flipped +2x to -2x during transcription.',
+        issues: ['Conversion error in statement equation.'],
+        findings: [{ kind: 'conversion_error', attribution: 'conversion', blocking: true, summary: 'QMD wrote -2x instead of +2x.', source_ref: 'thm:test', qmd_ref: 'lem-trace' }]
+      })
+    }, options);
+    assert.equal(reviewed.binding_status, 'mismatch');
+    const mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'blocked-by-conversion-mismatch');
+    assert.equal(mr.applies_to_manuscript, false);
+    assert.equal(mr.attribution, 'conversion');
+    assert.equal(mr.mathematical_status, 'rejected');
+  }
+
+  // 2. Flawed TeX -> silently repaired in QMD (silent repair must never verify manuscript)
+  {
+    const f = await fixture(t);
+    process.env.QMD_PROVER_VERIFIER = verifier;
+    const math = await inspectProject(f.root, options);
+    assert.equal(math.verification.global_verified, 1);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    for (const bad of [
+      { statement_alignment: 'consistent', proof_coverage: 'complete', explanation: 'Bad.', issues: [], silent_repair_detected: true },
+      { statement_alignment: 'mismatch', proof_coverage: 'mismatch', explanation: 'Bad.', issues: ['Silent repair.'], silent_repair_detected: false, findings: [{ kind: 'silent_repair', attribution: 'conversion', blocking: true, summary: 'Added x != 0.' }] },
+      { statement_alignment: 'mismatch', proof_coverage: 'mismatch', explanation: 'Bad.', issues: ['Silent repair.'], findings: [{ kind: 'silent_repair', attribution: 'conversion', blocking: false, summary: 'Non-blocking invalid.' }] }
+    ]) {
+      await assert.rejects(reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding, bad) }, options));
+    }
+    const reviewed = await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, binding, {
+        statement_alignment: 'consistent', proof_coverage: 'partial',
+        explanation: 'QMD inserted a missing x != 0 side condition absent from TeX.',
+        issues: ['Silent repair of manuscript gap.'],
+        silent_repair_detected: true,
+        findings: [{ kind: 'silent_repair', attribution: 'conversion', blocking: true, summary: 'Inserted x != 0 guard.' }]
+      })
+    }, options);
+    assert.equal(reviewed.binding_status, 'mismatch');
+    const mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'blocked-by-silent-repair');
+    assert.equal(mr.applies_to_manuscript, false);
+    assert.equal(mr.attribution, 'silent-repair');
+    assert.equal(mr.mathematical_status, 'verified');
+  }
+
+  // 3. Flawed TeX -> faithfully preserved flawed proof (manuscript defect attribution)
+  {
+    const f = await fixture(t);
+    process.env.QMD_PROVER_VERIFIER = verifier;
+    await writeFile(path.join(f.root, 'work.qmd'), result('lem-trace', 'A test claim.', { proofText: 'INVALID gap from manuscript.' }));
+    const math = await inspectProject(f.root, options);
+    assert.equal(math.verification.global_rejected, 1);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    const reviewed = await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding) }, options);
+    assert.equal(reviewed.binding_status, 'aligned');
+    const mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'manuscript-math-rejected');
+    assert.equal(mr.applies_to_manuscript, true);
+    assert.equal(mr.attribution, 'manuscript');
+    assert.equal(mr.mathematical_status, 'rejected');
+  }
+
+  // 4 & 5. Omitted condition / quantifier drift and unmarked added assumption
+  {
+    const f = await fixture(t);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    for (const kind of ['quantifier_or_condition_drift', 'omission', 'added_assumption'] as const) {
+      await assert.rejects(
+        reviewSource(f.root, String(binding.binding_id), {
+          evidence: await attest(f.root, binding, {
+            statement_alignment: 'mismatch', proof_coverage: 'partial', explanation: 'Bad.', issues: ['Issue.'],
+            findings: [{ kind, attribution: kind === 'added_assumption' ? 'addition' : 'conversion', blocking: false, summary: 'Invalid non-blocking.' }]
+          })
+        }, options),
+        /blocking: true/
+      );
+      const reviewed = await reviewSource(f.root, String(binding.binding_id), {
+        evidence: await attest(f.root, binding, {
+          statement_alignment: 'mismatch', proof_coverage: 'partial',
+          explanation: `Detected ${kind}.`,
+          issues: [`Detected ${kind}.`],
+          findings: [{ kind, attribution: kind === 'added_assumption' ? 'addition' : 'conversion', blocking: true, summary: `Blocking ${kind}.` }]
+        })
+      }, options);
+      assert.equal(reviewed.binding_status, 'mismatch');
+      const mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+      assert.equal(mr.status, 'blocked-by-conversion-mismatch');
+      assert.equal(mr.applies_to_manuscript, false);
+    }
+  }
+
+  // 6. Lawful equivalence normalization (verified-against-source) vs explicit added_derivation (verified-with-additions)
+  {
+    const f = await fixture(t);
+    process.env.QMD_PROVER_VERIFIER = verifier;
+    await inspectProject(f.root, options);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    await assert.rejects(
+      reviewSource(f.root, String(binding.binding_id), {
+        evidence: await attest(f.root, binding, {
+          statement_alignment: 'mismatch', proof_coverage: 'complete', explanation: 'Bad.', issues: [],
+          findings: [{ kind: 'equivalence_normalization', attribution: 'conversion', blocking: true, summary: 'Cannot block.' }]
+        })
+      }, options),
+      /blocking: true/
+    );
+    const normalized = await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, binding, {
+        ...alignment,
+        findings: [{ kind: 'equivalence_normalization', attribution: 'conversion', blocking: false, summary: 'Reordered bounded sum equivalently.' }]
+      })
+    }, options);
+    assert.equal(normalized.binding_status, 'aligned');
+    let mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'verified-against-source');
+    assert.equal(mr.applies_to_manuscript, true);
+    assert.equal(mr.attribution, 'none');
+
+    const withAddition = await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, binding, {
+        ...alignment,
+        findings: [{ kind: 'added_derivation', attribution: 'addition', blocking: false, summary: 'Explicitly added an auxiliary intermediate calculation.' }]
+      })
+    }, options);
+    assert.equal(withAddition.binding_status, 'aligned');
+    mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'verified-with-additions');
+    assert.equal(mr.applies_to_manuscript, false);
+    assert.equal(mr.attribution, 'addition');
+  }
+});
+
+test('source-faithfulness scenarios 7-8: source drift stale gate and pure non-semantic edit reuse', async (t) => {
+  const f = await fixture(t);
+  process.env.QMD_PROVER_VERIFIER = verifier;
+  const qmdFile = path.join(f.root, 'work.qmd');
+  await inspectProject(f.root, options);
+  const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding) }, options);
+
+  // Pure non-semantic QMD edit (trailing prose outside semantic divs; inspect already projected status="verified") reuses both alignment & snapshot.
+  const qmdBefore = await readFile(qmdFile, 'utf8');
+  assert.match(qmdBefore, /status="verified"/);
+  await writeFile(qmdFile, `${qmdBefore}\nExtra narrative prose outside semantic blocks.\n`);
+  let row = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0];
+  assert.equal(row.alignment_input_hash, binding.alignment_input_hash);
+  assert.equal(row.binding_status, 'aligned');
+  assert.equal((row.manuscript_review as JsonObject).status, 'verified-against-source');
+  assert.equal((row.manuscript_review as JsonObject).applies_to_manuscript, true);
+
+  // Line-shifting non-semantic prose or adding an unrelated lemma keeps alignment_input_hash unchanged and reuses math cache.
+  await writeFile(qmdFile, `<!-- Leading prose shifting lines -->\n\n${qmdBefore}\nExtra narrative prose outside semantic blocks.\n`);
+  await writeFile(path.join(f.root, 'unrelated.qmd'), result('lem-unrelated', 'An unrelated claim.', { proofText: 'Unrelated proof.' }));
+  row = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0];
+  assert.equal(row.alignment_input_hash, binding.alignment_input_hash);
+  assert.equal(row.binding_status, 'aligned');
+  assert.equal((row.manuscript_review as JsonObject).status, 'manuscript-math-pending');
+  const reinspected = await inspectProject(f.root, options);
+  assert.equal(reinspected.verification.cache_hits, 1);
+  assert.equal(reinspected.verification.verifier_calls, 1);
+  row = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0];
+  assert.equal((row.manuscript_review as JsonObject).status, 'verified-against-source');
+
+  // Switching verifier model/effort keeps alignment aligned while requiring snapshot re-verification under the new contract.
+  await writeFile(path.join(f.root, '.qmd-prover', 'config.yml'), 'verification:\n  backend: codex\n  model: new-model-unverified\n  effort: max\n');
+  row = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0];
+  assert.equal(row.alignment_input_hash, binding.alignment_input_hash);
+  assert.equal(row.binding_status, 'aligned');
+  assert.equal((row.manuscript_review as JsonObject).status, 'manuscript-math-pending');
+  assert.equal((row.manuscript_review as JsonObject).applies_to_manuscript, false);
+
+  // Scenario 7: TeX edit invalidates alignment and manuscript_review while leaving mathematical cache untouched.
+  await writeFile(path.join(f.root, '.qmd-prover', 'config.yml'), 'verification:\n  backend: none\n');
+  await appendFile(f.file, '\r\n% source theorem updated\r\n');
+  row = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0];
+  assert.equal(row.binding_status, 'stale');
+  assert.equal((row.manuscript_review as JsonObject).status, 'stale');
+  assert.equal((row.manuscript_review as JsonObject).applies_to_manuscript, false);
+  const reusedMath = await inspectProject(f.root, options);
+  assert.equal(reusedMath.verification.cache_hits, 2);
+  assert.equal(reusedMath.verification.verifier_calls, 0);
+});
+
+test('AI alignment review parses TeX-escaped JSON findings and workbench render surfaces escaped manuscript review state', async (t) => {
+  const f = await fixture(t);
+  const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  const rawResponse = [
+    'Alignment analysis follows:',
+    '{"statement_alignment":"consistent","proof_coverage":"partial","explanation":"Proof added \\(\\alpha\\) silently <script>xss()</script>.","issues":["Silent repair <script>alert(1)</script>"],"silent_repair_detected":true,"findings":[{"kind":"silent_repair","attribution":"conversion","blocking":true,"summary":"Added \\alpha > 0 guard."}]}'
+  ].join('\n');
+  const codexExe = await fakeCodex(f.root);
+  // Replace mock response line so stdout emits raw prose + TeX-escaped JSON without double-encoding backslashes.
+  await writeFile(codexExe, `#!/usr/bin/env node
+import readline from 'node:readline';
+let input=''; process.stdin.setEncoding('utf8'); for await (const c of process.stdin) input+=c;
+process.stdout.write(JSON.stringify({type:'thread.started',thread_id:${JSON.stringify(sessionId)}})+'\\n');
+process.stdout.write(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(rawResponse)}}})+'\\n');
+process.stdout.write(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}})+'\\n');
+`, { mode: 0o755 });
+
+  const reviewed = await reviewSource(f.root, String(binding.binding_id), { backend: 'codex', model: 'mock-only', executable: codexExe }, options);
+  assert.equal(reviewed.ok, true);
+  assert.equal(reviewed.binding_status, 'mismatch');
+  assert.equal((reviewed.report as JsonObject).silent_repair_detected, true);
+
+  const rendered = await renderWorkbench(f.root, options);
+  assert.equal(rendered.ok, true);
+  const html = await readFile(path.join(f.root, '.qmd-prover', 'generated', 'workbench.html'), 'utf8');
+  assert.match(html, /blocked-by-silent-repair/);
+  assert.match(html, /silent-repair/);
+  assert.doesNotMatch(html, /<script>xss/);
 });
