@@ -15,7 +15,7 @@ function node(path) {
                 children: ['doctor', 'version', 'install', 'init', 'inspect', 'dependency', 'check', 'verification', 'render', 'workbench'],
                 sections: {
                     notes: [
-                        'Requirements: Node.js 20+ and Pandoc (via PATH, tools.pandoc, or QMD_PROVER_PANDOC). A verifier (verification.backend claude|codex) and Quarto are optional.',
+                        'Requirements: Node.js 20+ and Pandoc (via PATH, tools.pandoc, or QMD_PROVER_PANDOC). A verifier (verification.backend claude|codex|agy) and Quarto are optional.',
                         'Run `qmd-prover doctor` to check dependencies before inspecting QMD.',
                         'JSON is the default stable output. `--print` selects a concise human report where documented.',
                         'JSON is lean by default: facts are compact references {id, kind, status, file, line}, and listings carry counts. Drill into `inspect fact @ID` for per-fact detail, the dedicated `dependency` subcommands for itemized findings, or pass `--graph` to inspect for the full graph.',

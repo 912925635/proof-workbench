@@ -76,6 +76,11 @@ test('loadConfig: an unrecognized backend is a ConfigError; valid backends pass'
   await writeFile(configFile, 'verification:\n  backend: codex\n');
   assert.equal((await loadConfig(root)).verification.backend, 'codex');
 
+  await writeFile(configFile, 'verification:\n  backend: agy\n  model: gemini-4-neon\n  effort: high\n');
+  const agyConfig = await loadConfig(root);
+  assert.equal(agyConfig.verification.backend, 'agy');
+  assert.equal(agyConfig.verification.model, 'gemini-4-neon');
+
   // A trailing comment must not corrupt the value (regression for the mis-parse).
   await writeFile(configFile, 'verification:\n  backend: codex   # or claude\n');
   assert.equal((await loadConfig(root)).verification.backend, 'codex');
@@ -91,6 +96,7 @@ test('backend: none disables verification even with a leftover command; command 
   assert.deepEqual([custom.command, ...custom.args], ['node', 'v.js']);
 
   assert.equal(configured({ verification: { backend: 'codex' } }), true);
+  assert.equal(configured({ verification: { backend: 'agy', model: 'gemini-4-neon' } }), true);
 });
 
 test('checkerContract hashes the resolved model, so "" and an absent model match', () => {

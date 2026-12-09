@@ -31,10 +31,15 @@ export async function showSession(root, id, source = 'events') {
         const rollout = await readRollout(record.execution);
         return { operation: 'workbench-session-show', ok: true, attempt_id: id, source: 'native-rollout', ...rollout };
     }
-    const content = record.artifacts.includes('codex-events.jsonl') ? await readFile(path.join(record.directory, 'codex-events.jsonl'), 'utf8') : null;
-    return { operation: 'workbench-session-show', ok: true, attempt_id: id, source: 'exec-events', sealed: record.sealed,
+    const eventArtifact = record.artifacts.includes('codex-events.jsonl')
+        ? 'codex-events.jsonl'
+        : record.artifacts.includes('agy-acp-events.jsonl')
+            ? 'agy-acp-events.jsonl'
+            : null;
+    const content = eventArtifact ? await readFile(path.join(record.directory, eventArtifact), 'utf8') : null;
+    return { operation: 'workbench-session-show', ok: true, attempt_id: id, source: eventArtifact === 'agy-acp-events.jsonl' ? 'agy-acp-events' : 'exec-events', sealed: record.sealed,
         execution: record.execution, input: record.input, report: record.report, content,
-        ...(content === null ? { note: 'No sealed Codex event stream was retained; this is not a full native conversation.' } : {}) };
+        ...(content === null ? { note: 'No sealed backend event stream was retained; this is not a full native conversation.' } : {}) };
 }
 export async function resumeSession(root, id, launch = false) {
     const record = await readAttempt(root, id);
@@ -74,9 +79,11 @@ export async function renderWorkbench(root, options = {}) {
         if (typeof id === 'string' && UUID.test(id)) {
             try {
                 const shown = await showSession(root, id);
-                const code = `qmd-prover workbench sessions resume ${id} --launch`;
-                const original = `qmd-prover workbench sessions show ${id} --source rollout`;
-                const html = `<!doctype html><meta charset="utf-8"><title>执行记录 ${escape(id)}</title><h1>执行记录</h1><p>自留事件不是完整原生会话。继续对话用于讨论，不更新数学判定。</p><h2>原生会话只读查看</h2><pre>${escape(original)}</pre><h2>继续讨论（显式执行，可能产生模型调用）</h2><pre>${escape(code)}</pre><h2>执行元数据</h2><pre>${escape(JSON.stringify(shown.execution, null, 2))}</pre><h2>原始事件</h2><pre>${escape(shown.content ?? '没有保留事件流')}</pre><h2>报告</h2><pre>${escape(JSON.stringify(shown.report, null, 2))}</pre>`;
+                const codexOnly = session.backend === 'codex';
+                const sessionControls = codexOnly
+                    ? `<h2>原生会话只读查看</h2><pre>${escape(`qmd-prover workbench sessions show ${id} --source rollout`)}</pre><h2>继续讨论（显式执行，可能产生模型调用）</h2><pre>${escape(`qmd-prover workbench sessions resume ${id} --launch`)}</pre>`
+                    : `<p>原生会话查看与继续讨论仅支持 Codex 会话。</p>`;
+                const html = `<!doctype html><meta charset="utf-8"><title>执行记录 ${escape(id)}</title><h1>执行记录</h1><p>自留事件不是完整原生会话。继续对话用于讨论，不更新数学判定。</p>${sessionControls}<h2>执行元数据</h2><pre>${escape(JSON.stringify(shown.execution, null, 2))}</pre><h2>原始事件</h2><pre>${escape(shown.content ?? '没有保留事件流')}</pre><h2>报告</h2><pre>${escape(JSON.stringify(shown.report, null, 2))}</pre>`;
                 await atomicWrite(path.join(directory, `${id}.html`), html);
                 link = `<a href="workbench/${id}.html">查看执行记录与会话操作</a>`;
             }
@@ -84,7 +91,10 @@ export async function renderWorkbench(root, options = {}) {
                 link = escape(error);
             }
         }
-        rows.push(`<tr><td>${escape(session.fact_id)}</td><td>${escape(session.backend)}</td><td>${escape(session.requested_model)}</td><td>${escape(session.requested_effort)}</td><td>${escape(math.get(String(session.fact_id)) ?? '无当前数学快照')}</td><td>${escape(session.sealed === false ? '未封存（运行中或已中断）' : session.state)}</td><td>${escape(session.session_id)}</td><td>${link}</td></tr>`);
+        const modelLabel = session.confirmed_model && session.confirmed_model !== session.requested_model
+            ? `${String(session.requested_model ?? '')} (确认: ${String(session.confirmed_model)})`
+            : session.requested_model;
+        rows.push(`<tr><td>${escape(session.fact_id)}</td><td>${escape(session.backend)}</td><td>${escape(modelLabel)}</td><td>${escape(session.requested_effort)}</td><td>${escape(math.get(String(session.fact_id)) ?? '无当前数学快照')}</td><td>${escape(session.sealed === false ? '未封存（运行中或已中断）' : session.state)}</td><td>${escape(session.session_id)}</td><td>${link}</td></tr>`);
     }
     const bindingRows = sources.bindings.map((binding) => `<tr><td>${escape(binding.fact_id)}</td><td>${escape(binding.binding_id)}</td><td>${escape(binding.binding_status)}</td><td>${escape(binding.error ?? JSON.stringify(binding.unresolved))}</td></tr>`).join('');
     const executionByAttempt = new Map(sessions.sessions.filter((session) => typeof session.attempt_id === 'string').map((session) => [String(session.attempt_id), session]));

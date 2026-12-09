@@ -156,9 +156,9 @@ function customCommand(command: unknown): { command: string; args: string[] } | 
 }
 
 /**
- * The process to spawn for one verification. `claude`/`codex` backends run a shipped
+ * The process to spawn for one verification. `claude`/`codex`/`agy` backends run a shipped
  * adapter under Node that bridges the packet to that CLI, so no custom command is needed.
- * Precedence: QMD_PROVER_VERIFIER env > verification.backend claude|codex > (backend: command)
+ * Precedence: QMD_PROVER_VERIFIER env > verification.backend claude|codex|agy > (backend: command)
  * verification.command. `backend: none` means no verifier, and any leftover verification.command
  * is ignored — the command fallback is reached only for `backend: command`.
  */
@@ -169,7 +169,7 @@ export function verifierCommand(config: QmdProverConfig | JsonObject = {}): { co
   const verification = verificationConfig(config);
   const backend = String(verification.backend ?? 'none').trim();
   if (backend === 'none') return null;
-  if (backend === 'claude' || backend === 'codex') {
+  if (backend === 'claude' || backend === 'codex' || backend === 'agy') {
     const model = modelFlag(verification);
     const effort = effortFlag(verification);
     const args = [
@@ -187,7 +187,7 @@ export function verifierCommand(config: QmdProverConfig | JsonObject = {}): { co
 }
 
 /**
- * The underlying tool whose availability doctor should probe and display. For claude/codex
+ * The underlying tool whose availability doctor should probe and display. For claude/codex/agy
  * this is the CLI itself (not the Node adapter that wraps it).
  */
 export function verifierProbe(config: QmdProverConfig | JsonObject = {}): { command: string; backend: string } | null {
@@ -197,7 +197,7 @@ export function verifierProbe(config: QmdProverConfig | JsonObject = {}): { comm
   const verification = verificationConfig(config);
   const backend = String(verification.backend ?? 'none').trim();
   if (backend === 'none') return null;
-  if (backend === 'claude' || backend === 'codex') return { command: backendExecutable(verification, backend), backend };
+  if (backend === 'claude' || backend === 'codex' || backend === 'agy') return { command: backendExecutable(verification, backend), backend };
   if (backend === 'command') {
     const custom = customCommand(verification.command);
     return custom ? { command: custom.command, backend: 'command' } : null;
@@ -549,7 +549,7 @@ async function invokeVerifierRaw(packet: VerifierPacket, config: QmdProverConfig
   if (!executable) {
     throw new VerifierError(
       'unconfigured',
-      'No verifier configured. Set verification.backend to claude or codex in .qmd-prover/config.yml (or backend: command with verification.command, or QMD_PROVER_VERIFIER).'
+      'No verifier configured. Set verification.backend to claude, codex, or agy in .qmd-prover/config.yml (or backend: command with verification.command, or QMD_PROVER_VERIFIER).'
     );
   }
 
@@ -604,7 +604,7 @@ export async function invokeVerifier(packet: VerifierPacket, config: QmdProverCo
     kind: 'mathematical', fact_id: packet.target.id, verification_key: verificationKey(packet),
     ...(options.runId ? { run_id: options.runId } : {}),
     ...(options.sourceSignature ? { source_signature: options.sourceSignature } : {}),
-    packet_hash: sha256(stableJson(packet, 0)), backend: command?.source === 'backend:codex' ? 'codex' : command?.source === 'backend:claude' ? 'claude' : 'command',
+    packet_hash: sha256(stableJson(packet, 0)), backend: command?.source === 'backend:codex' ? 'codex' : command?.source === 'backend:claude' ? 'claude' : command?.source === 'backend:agy' ? 'agy' : 'command',
     requested_model: modelFlag(verification) || null, requested_effort: effortFlag(verification) || null,
     executable: backendExecutable(verification, String(verification.backend || 'command'))
   });

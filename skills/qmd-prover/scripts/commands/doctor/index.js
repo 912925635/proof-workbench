@@ -52,7 +52,7 @@ export async function doctorProject(root = process.cwd()) {
         verifier: {
             required: false, available: verifierAvailable, command: verifier?.command ?? null,
             purpose: 'Independently check proof and refutation candidates.',
-            ...(!verifier ? { remediation: 'Optional: set verification.backend to claude or codex (with that CLI installed), or QMD_PROVER_VERIFIER.' }
+            ...(!verifier ? { remediation: 'Optional: set verification.backend to claude, codex, or agy (with that CLI installed), or QMD_PROVER_VERIFIER.' }
                 : verifierAvailable ? {} : { remediation: `Configured verifier tool is not executable: ${verifier.command}. Install it or set verification.executable to its path.` })
         },
         quarto: {

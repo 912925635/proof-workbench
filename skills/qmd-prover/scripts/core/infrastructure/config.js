@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { auxLayout } from './auxiliary.js';
 import { asRecord, asStringArray, hasErrorCode } from '../shared/core.js';
 /** The verifier backends a config may name. An unrecognized value is a ConfigError. */
-export const VERIFIER_BACKENDS = ['none', 'claude', 'codex', 'command'];
+export const VERIFIER_BACKENDS = ['none', 'claude', 'codex', 'agy', 'command'];
 const defaults = {
     project: { exclude: ['.qmd-prover'] },
     goals: { 'id-prefix': 'thm-main-', 'protect-statements': true },

@@ -30,7 +30,7 @@ overwritten.
   Required: it is the semantic parser, and production parsing never falls back to regular
   expressions.
 - **An independent verifier** — optional, but nothing is ever verified without one. Set
-  `verification.backend` to `claude` or `codex` to use a bundled adapter (with
+  `verification.backend` to `claude`, `codex`, or `agy` to use a bundled adapter (with
   `verification.executable` pointing at that CLI when it is not on `PATH`), or `backend: command`
   with a custom `verification.command` argv, or point `QMD_PROVER_VERIFIER` at an executable. With
   `backend: none` (the default) machine inspection remains fully available, every local check is

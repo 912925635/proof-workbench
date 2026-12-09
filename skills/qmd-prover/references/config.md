@@ -32,7 +32,7 @@ tools:
   quarto: ""                      # path to Quarto when not on PATH (only for render)
 
 verification:
-  backend: none                   # none | claude | codex | command (none = no proof is ever verified)
+  backend: none                   # none | claude | codex | agy | command (none = no proof is ever verified)
   model: ""                       # concrete model id forwarded as --model, or "" for the CLI default
   effort: high                    # low | medium | high | xhigh | max — reasoning effort
   executable: ""                  # path to the backend CLI when not on PATH
@@ -97,14 +97,14 @@ Run `doctor` to see which command each tool resolved to and whether it is availa
 ## `verification`
 
 Selects and configures the independent verifier. See [the dispatcher reference](cli.md) for the
-packet protocol and the bundled `claude`/`codex` adapters.
+packet protocol and the bundled `claude`/`codex`/`agy` adapters.
 
 | Key | Default | Accepted values | Meaning |
 |---|---|---|---|
-| `backend` | `none` | `none` · `claude` · `codex` · `command` | Which verifier runs. `none` = machine inspection only (local checks stay `not-run`, nothing becomes globally verified), and any `verification.command` is ignored. `claude`/`codex` run the bundled adapters. `command` uses the custom `command` below. Any other value is a config error, so a typo cannot quietly disable verification. |
-| `model` | `""` | `""` or a concrete model id | Forwarded to the backend CLI as `--model`. Empty (`""`) forwards nothing, so the CLI uses its own default model; a concrete id (e.g. `gpt-5-codex`, `claude-opus-4-8`) is passed through. The checker contract hashes the model as written (unset and `""` are the same), so blanking or removing the line does not re-verify — but pinning a concrete id does, even if it equals the CLI's own default. (The retired `configurable` sentinel is rejected; use `""`.) |
-| `effort` | `high` | `low` · `medium` · `high` · `xhigh` · `max` | Reasoning effort forwarded to the backend, ordered cheapest→most thorough. Both backends accept `low`/`medium`/`high`/`xhigh`; `max` is claude's top level (codex tolerates it). It is forwarded as `--effort` to claude and as `-c model_reasoning_effort="<effort>"` to codex. An unrecognized value falls back to `high`. Higher effort means more reasoning tokens and time per check. |
-| `executable` | `""` | filesystem path | Path to the backend CLI when it is not on `PATH`. Empty = use the bare command (`codex`/`claude`) from `PATH`. |
+| `backend` | `none` | `none` · `claude` · `codex` · `agy` · `command` | Which verifier runs. `none` = machine inspection only (local checks stay `not-run`, nothing becomes globally verified), and any `verification.command` is ignored. `claude`/`codex`/`agy` run the bundled adapters (`agy` uses isolated ACP over stdio and requires an explicit non-empty `model`). `command` uses the custom `command` below. Any other value is a config error, so a typo cannot quietly disable verification. |
+| `model` | `""` | `""` or a concrete model id | Forwarded to the backend CLI (for `claude`/`codex` as `--model`; for `agy` selected explicitly via ACP `session/set_config_option`). Empty (`""`) forwards nothing for `claude`/`codex`, so the CLI uses its own default model; `agy` rejects empty `model` rather than falling back silently. The checker contract hashes the model as written (unset and `""` are the same), so blanking or removing the line does not re-verify — but pinning a concrete id does, even if it equals the CLI's own default. (The retired `configurable` sentinel is rejected; use `""`.) |
+| `effort` | `high` | `low` · `medium` · `high` · `xhigh` · `max` | Reasoning effort forwarded to the backend, ordered cheapest→most thorough. Forwarded as `--effort` to `claude`, `-c model_reasoning_effort="<effort>"` to `codex`, and `thought_level` via ACP `session/set_config_option` to `agy` (failing closed if the session refuses or downgrades it). An unrecognized value falls back to `high`. Higher effort means more reasoning tokens and time per check. |
+| `executable` | `""` | filesystem path | Path to the backend CLI when it is not on `PATH`. Empty = use the bare command (`codex`/`claude`/`agy`) from `PATH`. |
 | `command` | — (unset) | string, or inline array | The custom verifier for `backend: command`. A string is the executable; an array is `[executable, ...args]`. It must speak the JSON packet protocol on stdin/stdout. |
 | `fresh-context` | `true` | boolean | Declares that each check runs in an isolated context (sets `QMD_PROVER_FRESH_CONTEXT=1` for the verifier process) and is recorded in the checker contract. |
 | `citations` | `standard` | `lenient` · `standard` · `strict` | How aggressively the verifier flags a specialized term used **without a cited definition**. `lenient` = assume its evident meaning, never flag a missing citation; `standard` = flag only genuine doubt; `strict` = every load-bearing term must be fixed by a citation. |
@@ -130,7 +130,7 @@ and `assumptions` (a project policy applied after composition, never sent to the
 invalidate cached verdicts.
 
 **Which verifier actually runs** (highest precedence first): the `QMD_PROVER_VERIFIER` environment
-variable > the `claude`/`codex` bundled adapter selected by `backend` > `verification.command`.
+variable > the `claude`/`codex`/`agy` bundled adapter selected by `backend` > `verification.command`.
 Each fresh check records its wall-clock duration and, when the backend reports tokens, its token
 usage, surfaced per fact as `local_verification.metrics` and summed into the verification summary's
 `verifier_duration_ms` and `verifier_tokens`.

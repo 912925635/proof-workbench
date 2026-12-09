@@ -5,15 +5,19 @@ import path from 'node:path';
 import { atomicJson, readJson, sha256, stableJson } from '../infrastructure/files.js';
 import { hasErrorCode } from '../shared/core.js';
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const AGY_SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
+const SEALED_ARTIFACTS = ['input.json', 'execution.json', 'report.json', 'adapter-execution.json', 'codex-events.jsonl', 'agy-acp-events.jsonl'];
+const OBSERVED_FIELDS = ['session_id', 'trace_kind', 'usage', 'confirmed_model', 'confirmed_effort', 'reported_model', 'reported_effort', 'cli_version', 'rpc_error_code', 'event_error'];
 export const workbenchRoot = (root) => path.join(root, '.qmd-prover', 'workbench', 'v1');
 export const codexHome = () => path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'));
 export async function beginAttempt(root, input, metadata) {
     const id = randomUUID();
     const directory = path.join(workbenchRoot(root), 'attempts', id);
     await mkdir(directory, { recursive: true });
+    const backend = typeof metadata.backend === 'string' ? metadata.backend : null;
     const execution = {
         ...metadata, schema_version: 1, attempt_id: id, host_id: hostname(), platform: process.platform,
-        cwd: path.resolve(root), codex_home: codexHome(), started_at: new Date().toISOString(),
+        cwd: path.resolve(root), codex_home: backend && backend !== 'codex' ? null : codexHome(), started_at: new Date().toISOString(),
         state: 'running', session_id: null, trace_kind: 'unavailable'
     };
     await atomicJson(path.join(directory, 'input.json'), input);
@@ -39,17 +43,21 @@ export async function finishAttempt(attempt, report, state) {
     }
     // Only backend-observed fields may cross this side channel. Identity and ownership stay local.
     const observed = {};
-    for (const field of ['session_id', 'trace_kind', 'usage', 'reported_model', 'reported_effort', 'cli_version', 'event_error']) {
+    for (const field of OBSERVED_FIELDS) {
         if (Object.hasOwn(adapter, field))
             observed[field] = adapter[field];
     }
-    if (typeof observed.session_id !== 'string' || !UUID.test(observed.session_id))
+    const agySession = attempt.execution.backend === 'agy'
+        && typeof observed.session_id === 'string'
+        && AGY_SESSION_ID.test(observed.session_id);
+    if (!agySession && (typeof observed.session_id !== 'string' || !UUID.test(observed.session_id))) {
         observed.session_id = null;
+    }
     const execution = { ...attempt.execution, ...observed, state, finished_at: new Date().toISOString(), duration_ms: performance.now() - attempt.started };
     await atomicJson(path.join(attempt.directory, 'report.json'), report);
     await atomicJson(path.join(attempt.directory, 'execution.json'), execution);
     const hashes = {};
-    for (const name of ['input.json', 'execution.json', 'report.json', 'adapter-execution.json', 'codex-events.jsonl']) {
+    for (const name of SEALED_ARTIFACTS) {
         try {
             hashes[name] = sha256(await readFile(path.join(attempt.directory, name)));
         }
@@ -83,7 +91,7 @@ export async function readAttempt(root, id) {
                 throw new Error(`Attempt seal omits ${required}`);
         }
         for (const [name, hash] of Object.entries(seal.hashes)) {
-            if (!['input.json', 'execution.json', 'report.json', 'adapter-execution.json', 'codex-events.jsonl'].includes(name))
+            if (!SEALED_ARTIFACTS.includes(name))
                 throw new Error('Invalid sealed artifact name');
             const file = await realpath(path.join(directory, name));
             if (path.dirname(file) !== directory || sha256(await readFile(file)) !== hash)
@@ -121,6 +129,8 @@ export async function listAttempts(root, factId) {
     return { attempts: attempts.sort((a, b) => String(a.started_at).localeCompare(String(b.started_at))), diagnostics };
 }
 export async function readRollout(execution) {
+    if (execution.backend && execution.backend !== 'codex')
+        throw new Error(`Native session rollout is only supported for Codex sessions (got ${String(execution.backend)})`);
     if (execution.host_id !== hostname())
         throw new Error('The original session belongs to another host');
     if (execution.codex_home !== codexHome())

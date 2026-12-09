@@ -1,149 +1,562 @@
-// Experimental AGY ACP transport. Not registered as a production verifier backend.
-// The live protocol handshake is known; session/model/prompt behavior still needs a real test.
+// Isolated Antigravity (AGY) ACP verifier transport.
+// Opens a fresh temporary workspace per call, uses explicit configOptions selection
+// (model and thought_level), refuses all client tool/filesystem/permission requests,
+// and fails closed on incomplete turns, downgrades, or missing verdict structure.
+
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { atomicJson } from '../core/infrastructure/files.js';
 import { executableInvocation } from '../core/infrastructure/executables.js';
+import type { JsonObject } from '../core/shared/types.js';
+import type { VerifierUsage } from '../core/shared/verdicts.js';
+
+export type AgyEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+const EFFORT_LEVELS = new Set<AgyEffort>(['low', 'medium', 'high', 'xhigh', 'max']);
+const SAFE_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/u;
+const SAFE_SESSION_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
 type RecordValue = Record<string, unknown>;
-function record(value: unknown): RecordValue {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid ACP object');
-  return value as RecordValue;
+
+interface NormalizedConfigOption {
+  id: string;
+  category: string | null;
+  currentValue: string | null;
+  allowedValues: string[];
 }
 
 export interface AgyOptions {
   executable?: string;
   model: string;
-  effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  effort?: AgyEffort;
   timeoutMs?: number;
+  maxOutputBytes?: number;
+  signal?: AbortSignal;
+  captureDirectory?: string;
+  managedByParent?: boolean;
+  validateText?: (text: string) => void;
 }
+
 export interface AgyResult {
   text: string;
   sessionId: string;
-  selectedModel: string;
+  confirmedModel: string;
+  confirmedEffort: string | null;
   cliVersion: string | null;
+  usage?: VerifierUsage;
+}
+
+export class AgyAcpError extends Error {
+  code: string;
+  rpcErrorCode?: number;
+
+  constructor(message: string, { code = 'AGY_ACP_ERROR', rpcErrorCode }: { code?: string; rpcErrorCode?: number } = {}) {
+    super(message);
+    this.name = 'AgyAcpError';
+    this.code = code;
+    if (rpcErrorCode !== undefined) this.rpcErrorCode = rpcErrorCode;
+  }
+}
+
+function record(value: unknown, label = 'Invalid ACP object'): RecordValue {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new AgyAcpError(label);
+  return value as RecordValue;
+}
+
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function extractOptionValues(rawOptions: unknown): string[] {
+  if (!Array.isArray(rawOptions)) return [];
+  const values: string[] = [];
+  for (const entry of rawOptions) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as RecordValue;
+    if (typeof item.value === 'string' && item.value) values.push(item.value);
+    if (Array.isArray(item.options)) values.push(...extractOptionValues(item.options));
+  }
+  return values;
+}
+
+function parseConfigOptions(value: unknown): NormalizedConfigOption[] {
+  if (!Array.isArray(value)) throw new AgyAcpError('AGY ACP response omitted configOptions');
+  const parsed: NormalizedConfigOption[] = [];
+  for (const item of value) {
+    const opt = record(item, 'Invalid ACP configOption entry');
+    if (typeof opt.id !== 'string' || !opt.id) throw new AgyAcpError('ACP configOption missing id');
+    parsed.push({
+      id: opt.id,
+      category: typeof opt.category === 'string' ? opt.category : null,
+      currentValue: typeof opt.currentValue === 'string' ? opt.currentValue : null,
+      allowedValues: extractOptionValues(opt.options)
+    });
+  }
+  return parsed;
+}
+
+function findConfigOption(
+  options: NormalizedConfigOption[],
+  ids: readonly string[],
+  categories: readonly string[]
+): NormalizedConfigOption | undefined {
+  return options.find((opt) => ids.includes(opt.id) || (opt.category !== null && categories.includes(opt.category)));
+}
+
+function extractUsage(raw: unknown): (VerifierUsage & { cached_input_tokens?: number; reasoning_output_tokens?: number }) | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as RecordValue;
+  const input = nonNegativeInt(obj.input_tokens ?? obj.inputTokens);
+  const output = nonNegativeInt(obj.output_tokens ?? obj.outputTokens);
+  const cached = nonNegativeInt(obj.cached_input_tokens ?? obj.cachedInputTokens ?? obj.cached_read_tokens ?? obj.cachedReadTokens);
+  const reasoning = nonNegativeInt(obj.reasoning_output_tokens ?? obj.reasoningOutputTokens ?? obj.thought_tokens ?? obj.thoughtTokens);
+  let total = nonNegativeInt(obj.total_tokens ?? obj.totalTokens);
+  if (total === undefined && input !== undefined && output !== undefined) {
+    total = input + output;
+  }
+  const usage: VerifierUsage & { cached_input_tokens?: number; reasoning_output_tokens?: number } = {};
+  if (input !== undefined) usage.input_tokens = input;
+  if (output !== undefined) usage.output_tokens = output;
+  if (cached !== undefined) usage.cached_input_tokens = cached;
+  if (reasoning !== undefined) usage.reasoning_output_tokens = reasoning;
+  if (total !== undefined) usage.total_tokens = total;
+  return Object.keys(usage).length ? usage : undefined;
+}
+
+function sanitizeRpcMessage(code: number | undefined, raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.replace(/\s+/gu, ' ').trim() : '';
+  const sensitive = /(bearer|token|secret|password|cookie|api[_-]?key|authorization|ya29\.|AIza|sk-)/iu;
+  const safe = text && !sensitive.test(text) ? text.slice(0, 120) : '';
+  const suffix = code !== undefined ? ` (${code})` : '';
+  return safe ? `AGY ACP error${suffix}: ${safe}` : `AGY ACP request failed${suffix}`;
+}
+
+async function groupQuiescent(pgid: number): Promise<boolean> {
+  if (process.platform !== 'linux') {
+    try { process.kill(-pgid, 0); return false; } catch { return true; }
+  }
+  for (const name of await readdir('/proc')) {
+    if (!/^\d+$/u.test(name)) continue;
+    let statText: string;
+    try { statText = await readFile(`/proc/${name}/stat`, 'utf8'); } catch { continue; }
+    const fields = statText.slice(statText.lastIndexOf(') ') + 2).split(' ');
+    if (Number(fields[2]) === pgid && fields[0] !== 'Z' && fields[0] !== 'X') return false;
+  }
+  return true;
+}
+
+async function waitForGroupCleanup(pgid: number): Promise<void> {
+  const deadline = Date.now() + 1500;
+  while (!(await groupQuiescent(pgid))) {
+    if (Date.now() >= deadline) throw new AgyAcpError('AGY ACP process group cleanup could not be confirmed');
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
 }
 
 /**
- * Open a new isolated ACP session and obtain its final text. Never resume a session,
- * allow permissions, infer model identity from model-written text, or use an incomplete turn.
- * This prototype accepts only an explicitly selected, effort-qualified model ID reported
- * by session/new. A provider using a different selection schema must be integrated explicitly.
+ * Open a new isolated ACP session, explicitly select model and thought_level via
+ * session/set_config_option, obtain one complete text turn, and close cleanly.
+ * Never resumes a session, permits tool/client calls, infers model identity from
+ * model-written text, accepts silent model/effort downgrades, or fabricates usage.
  */
 export async function runAgyAcp(prompt: string, options: AgyOptions): Promise<AgyResult> {
-  const { model, effort } = options;
-  if (!/^[a-z0-9][a-z0-9.-]*$/u.test(model) || !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) || !model.endsWith('-' + effort)) {
-    throw new Error('AGY prototype requires an explicit effort-qualified model ID');
+  const model = typeof options.model === 'string' ? options.model.trim() : '';
+  if (!model || !SAFE_MODEL_PATTERN.test(model)) {
+    throw new AgyAcpError('AGY verifier requires an explicit valid model ID');
+  }
+  const effort: AgyEffort = options.effort ?? 'high';
+  if (!EFFORT_LEVELS.has(effort)) {
+    throw new AgyAcpError(`Unsupported AGY effort level: ${String(options.effort)}`);
   }
   const timeoutMs = options.timeoutMs ?? 120_000;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid ACP timeout');
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new AgyAcpError('Invalid ACP timeout');
+  }
+  const maxOutputBytes = options.maxOutputBytes ?? 4 * 1024 * 1024;
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0) {
+    throw new AgyAcpError('Invalid ACP maxOutputBytes');
+  }
+  if (options.signal?.aborted) {
+    throw new AgyAcpError('AGY ACP cancelled before launch', { code: 'cancelled' });
+  }
+  if (options.captureDirectory) {
+    // Parent owns the attempt directory; require input.json to exist before recording traces.
+    await readFile(join(options.captureDirectory, 'input.json'));
+  }
+
   const cwd = await mkdtemp(join(tmpdir(), 'qmd-agy-acp-'));
+  const useProcessGroup = process.platform !== 'win32' && !options.managedByParent;
+  const eventLog: string[] = [];
+  let seq = 0;
+  const recordEvent = (entry: RecordValue): void => {
+    eventLog.push(JSON.stringify({ seq: ++seq, at: new Date().toISOString(), ...entry }));
+  };
+
+  let sessionId = '';
+  let confirmedModel = '';
+  let confirmedEffort: string | null = null;
+  let cliVersion: string | null = null;
+  let usage: (VerifierUsage & { cached_input_tokens?: number; reasoning_output_tokens?: number }) | undefined;
+  let rpcErrorCode: number | undefined;
+  let eventError: string | undefined;
+  let hadExchange = false;
+  let succeeded = false;
+
   try {
     return await new Promise<AgyResult>((resolve, reject) => {
-      const invocation = executableInvocation(options.executable || 'agy', ['--model', model, '--effort', effort, '--sandbox', 'acp']);
-      const child = spawn(invocation.command, invocation.args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const invocation = executableInvocation(
+        options.executable || 'agy',
+        ['acp', '--sandbox', '--include-default-customizations=false', '--disable-telemetry']
+      );
+      const child = spawn(invocation.command, invocation.args, {
+        cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached: useProcessGroup,
+        windowsHide: true,
+        shell: false
+      });
+
       let settled = false;
+      let closing = false;
+      let closed = false;
       let nextId = 1;
-      let sessionId = '';
-      let selectedModel = '';
-      let cliVersion: string | null = null;
       let message = '';
       let promptStarted = false;
       let outputBytes = 0;
       const pending = new Map<number, { resolve: (value: RecordValue) => void; reject: (error: Error) => void }>();
       const lines = createInterface({ input: child.stdout });
+
+      let closeResolve: (() => void) | null = null;
+      const exited = new Promise<void>((res) => { closeResolve = res; });
+
+      const killGroup = (signal: NodeJS.Signals): void => {
+        if (useProcessGroup && child.pid) {
+          try { process.kill(-child.pid, signal); return; } catch { /* group exited */ }
+        }
+        if (!closed) {
+          try { child.kill(signal); } catch { /* exited */ }
+        }
+      };
+
+      const ensureStopped = async (gracefulStdinClosed: boolean): Promise<void> => {
+        if (!closed) {
+          if (!gracefulStdinClosed) {
+            try { child.stdin.destroy(); } catch { /* ignore */ }
+            killGroup('SIGTERM');
+          } else {
+            try { child.stdin.end(); } catch { /* ignore */ }
+            await Promise.race([exited, new Promise((r) => setTimeout(r, 600))]);
+            if (!closed) killGroup('SIGTERM');
+          }
+          await Promise.race([exited, new Promise((r) => setTimeout(r, 500))]);
+          if (!closed) killGroup('SIGKILL');
+          await Promise.race([exited, new Promise((r) => setTimeout(r, 500))]);
+        }
+        if (useProcessGroup && child.pid) {
+          if (!(await groupQuiescent(child.pid))) {
+            killGroup('SIGKILL');
+          }
+          await waitForGroupCleanup(child.pid).catch(() => {});
+        }
+      };
+
       let timer: NodeJS.Timeout;
-      function fail(error: unknown): void {
+      const onAbort = (): void => {
+        void fail(new AgyAcpError('AGY ACP cancelled', { code: 'cancelled' }));
+      };
+      const onSignalExit = (): void => {
+        killGroup('SIGKILL');
+      };
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      if (useProcessGroup) {
+        process.once('SIGINT', onSignalExit);
+        process.once('SIGTERM', onSignalExit);
+      }
+
+      const cleanupListeners = (): void => {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onAbort);
+        if (useProcessGroup) {
+          process.off('SIGINT', onSignalExit);
+          process.off('SIGTERM', onSignalExit);
+        }
+      };
+
+      async function fail(error: unknown): Promise<void> {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        for (const request of pending.values()) request.reject(new Error('ACP transport closed'));
+        cleanupListeners();
+        const err = error instanceof Error ? error : new AgyAcpError(String(error));
+        if (err instanceof AgyAcpError && err.rpcErrorCode !== undefined) rpcErrorCode = err.rpcErrorCode;
+        eventError = err.message;
+        for (const entry of pending.values()) entry.reject(new AgyAcpError('ACP transport closed'));
         pending.clear();
         lines.close();
-        child.stdin.destroy();
-        child.kill('SIGKILL');
-        reject(error instanceof Error ? error : new Error(String(error)));
+        await ensureStopped(false);
+        reject(err);
       }
+
       function send(value: RecordValue): void {
-        child.stdin.write(JSON.stringify(value) + '\n');
+        if (!child.stdin.writableEnded) child.stdin.write(`${JSON.stringify(value)}\n`);
       }
-      function request(method: string, params: RecordValue): Promise<RecordValue> {
+
+      function request(method: string, params: RecordValue, stepTimeoutMs?: number): Promise<RecordValue> {
         const id = nextId++;
         return new Promise((res, rej) => {
-          pending.set(id, { resolve: res, reject: rej });
+          let stepTimer: NodeJS.Timeout | undefined;
+          const wrapped = {
+            resolve: (value: RecordValue) => { if (stepTimer) clearTimeout(stepTimer); res(value); },
+            reject: (error: Error) => { if (stepTimer) clearTimeout(stepTimer); rej(error); }
+          };
+          pending.set(id, wrapped);
+          if (stepTimeoutMs !== undefined) {
+            stepTimer = setTimeout(() => {
+              if (pending.delete(id)) wrapped.reject(new AgyAcpError(`AGY ACP ${method} timed out`));
+            }, stepTimeoutMs);
+          }
           send({ jsonrpc: '2.0', id, method, params });
         });
       }
-      child.once('error', fail);
-      child.stdin.on('error', fail);
-      // Never include stderr or raw provider output in errors; they can contain credentials.
+
+      child.once('error', (error) => {
+        if (!child.pid) {
+          closed = true;
+          closeResolve?.();
+        }
+        void fail(error);
+      });
+      child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+        if (!closing && !settled && error?.code !== 'EPIPE') void fail(error);
+      });
+      // Never retain or propagate stderr; it may contain local auth material.
       child.stderr.resume();
-      child.once('close', (code) => { if (!settled) fail(new Error('AGY ACP exited before a complete turn (exit ' + String(code) + ')')); });
-      timer = setTimeout(() => fail(new Error('AGY ACP timed out')), timeoutMs);
+      child.once('close', (code) => {
+        closed = true;
+        closeResolve?.();
+        if (!settled && !closing) {
+          void fail(new AgyAcpError(`AGY ACP exited before a complete turn (exit ${String(code)})`));
+        }
+      });
+
+      timer = setTimeout(() => {
+        void fail(new AgyAcpError('AGY ACP timed out', { code: 'timeout' }));
+      }, timeoutMs);
+
       child.stdout.on('data', (chunk: Buffer) => {
         outputBytes += chunk.length;
-        if (outputBytes > 4 * 1024 * 1024) fail(new Error('AGY ACP output limit exceeded'));
+        if (outputBytes > maxOutputBytes) {
+          void fail(new AgyAcpError('AGY ACP output limit exceeded'));
+        }
       });
+
       lines.on('line', (line) => {
         if (settled || !line.trim()) return;
         try {
           const event = record(JSON.parse(line));
-          if (event.jsonrpc !== '2.0') throw new Error('Invalid ACP JSON-RPC version');
+          hadExchange = true;
+          if (event.jsonrpc !== '2.0') throw new AgyAcpError('Invalid ACP JSON-RPC version');
+
           if (typeof event.method === 'string') {
-            // Fail closed on every server-to-client request, including permission,
-            // filesystem, or terminal requests. No tools are authorized in this prototype.
-            if (event.id !== undefined) throw new Error('AGY ACP requested a client operation: ' + event.method);
-            if (event.method !== 'session/update') return;
+            // Fail closed on every server-to-client RPC request (permissions, fs, terminal).
+            if (event.id !== undefined) {
+              recordEvent({ kind: 'server_request_rejected', method: event.method });
+              throw new AgyAcpError(`AGY ACP requested a client operation: ${event.method}`);
+            }
+            if (event.method !== 'session/update') {
+              recordEvent({ kind: 'notification', method: event.method });
+              return;
+            }
             const params = record(event.params);
-            if (!sessionId || params.sessionId !== sessionId) throw new Error('Unexpected ACP session update');
+            if (!sessionId || params.sessionId !== sessionId) {
+              throw new AgyAcpError('Unexpected ACP session update');
+            }
             const update = record(params.update);
-            if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-              throw new Error('AGY ACP attempted tool use');
+            const updateType = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+            if (updateType === 'tool_call' || updateType === 'tool_call_update') {
+              recordEvent({ kind: 'session_update', session_update: updateType, rejected: true });
+              throw new AgyAcpError('AGY ACP attempted tool use');
             }
-            if (update.sessionUpdate === 'agent_message_chunk') {
-              if (!promptStarted) throw new Error('Unexpected message before ACP prompt');
+            if (updateType === 'config_option_update') {
+              const updatedOptions = parseConfigOptions(update.configOptions);
+              const modelOpt = findConfigOption(updatedOptions, ['model'], ['model']);
+              const effortOpt = findConfigOption(updatedOptions, ['thought_level', 'effort', 'reasoning_effort'], ['thought_level', 'reasoning_effort', 'effort']);
+              if (confirmedModel && modelOpt?.currentValue !== confirmedModel) {
+                throw new AgyAcpError('AGY ACP silently changed confirmed model mid-turn');
+              }
+              if (confirmedEffort && effortOpt?.currentValue !== confirmedEffort) {
+                throw new AgyAcpError('AGY ACP silently changed confirmed effort mid-turn');
+              }
+              recordEvent({ kind: 'session_update', session_update: updateType, confirmed_model: modelOpt?.currentValue ?? null, confirmed_effort: effortOpt?.currentValue ?? null });
+              return;
+            }
+            if (updateType === 'usage_update') {
+              const extracted = extractUsage(update.usage ?? update);
+              if (extracted) usage = extracted;
+              recordEvent({ kind: 'session_update', session_update: updateType, ...(extracted ? { usage: extracted } : {}) });
+              return;
+            }
+            if (updateType === 'agent_message_chunk') {
+              if (!promptStarted) throw new AgyAcpError('Unexpected message before ACP prompt');
               const content = record(update.content);
-              if (content.type !== 'text' || typeof content.text !== 'string') throw new Error('Non-text ACP answer');
+              if (content.type !== 'text' || typeof content.text !== 'string') {
+                throw new AgyAcpError('Non-text ACP answer');
+              }
               message += content.text;
+              recordEvent({ kind: 'session_update', session_update: updateType, text_chars: content.text.length });
+              return;
             }
+            recordEvent({ kind: 'session_update', session_update: updateType || 'unknown' });
             return;
           }
-          if (typeof event.id !== 'number' || !pending.has(event.id)) throw new Error('Unmatched ACP response');
+
+          if (typeof event.id !== 'number' || !pending.has(event.id)) {
+            throw new AgyAcpError('Unmatched ACP response');
+          }
           const entry = pending.get(event.id)!;
           pending.delete(event.id);
-          if (event.error !== undefined) { entry.reject(new Error('AGY ACP request failed')); return; }
-          entry.resolve(record(event.result));
-        } catch (error) { fail(error); }
+          if (event.error !== undefined) {
+            const errObj = record(event.error, 'Invalid ACP error object');
+            const code = typeof errObj.code === 'number' && Number.isSafeInteger(errObj.code) ? errObj.code : undefined;
+            recordEvent({ kind: 'error', id: event.id, ...(code !== undefined ? { rpc_error_code: code } : {}) });
+            entry.reject(new AgyAcpError(sanitizeRpcMessage(code, errObj.message), { rpcErrorCode: code }));
+            return;
+          }
+          const resObj = record(event.result);
+          entry.resolve(resObj);
+        } catch (error) {
+          void fail(error);
+        }
       });
+
       void (async () => {
         const init = await request('initialize', {
           protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: 'qmd-prover-agy-prototype', version: '0.1' }
+          clientInfo: { name: 'qmd-prover-agy', version: '0.2.0-beta.2' }
         });
-        if (init.protocolVersion !== 1) throw new Error('Unsupported ACP protocol version');
-        if (init.agentInfo && typeof record(init.agentInfo).version === 'string') cliVersion = String(record(init.agentInfo).version);
+        if (init.protocolVersion !== 1) throw new AgyAcpError('Unsupported ACP protocol version');
+        if (init.agentInfo && typeof record(init.agentInfo).version === 'string') {
+          cliVersion = String(record(init.agentInfo).version);
+        }
+        recordEvent({ kind: 'response', method: 'initialize', protocol_version: init.protocolVersion, cli_version: cliVersion });
+
         const session = await request('session/new', { cwd, mcpServers: [] });
-        if (typeof session.sessionId !== 'string' || !session.sessionId) throw new Error('ACP did not provide a session ID');
+        if (typeof session.sessionId !== 'string' || !SAFE_SESSION_PATTERN.test(session.sessionId)) {
+          throw new AgyAcpError('ACP did not provide a valid session ID');
+        }
         sessionId = session.sessionId;
-        const models = record(session.models);
-        if (models.currentModelId !== model) throw new Error('AGY ACP did not confirm the requested model');
-        selectedModel = model;
+        const initialOptions = parseConfigOptions(session.configOptions);
+        const initialModelOpt = findConfigOption(initialOptions, ['model'], ['model']);
+        if (!initialModelOpt) throw new AgyAcpError('AGY ACP session/new did not expose model configOptions');
+        if (initialModelOpt.allowedValues.length > 0 && !initialModelOpt.allowedValues.includes(model)) {
+          throw new AgyAcpError(`AGY model "${model}" is not among advertised ACP models`, { rpcErrorCode: -32602 });
+        }
+        recordEvent({ kind: 'response', method: 'session/new', session_id: sessionId });
+
+        const modelSet = await request('session/set_config_option', {
+          sessionId,
+          configId: initialModelOpt.id,
+          value: model
+        });
+        const afterModelOptions = parseConfigOptions(modelSet.configOptions);
+        const updatedModelOpt = findConfigOption(afterModelOptions, [initialModelOpt.id], ['model']);
+        if (!updatedModelOpt || updatedModelOpt.currentValue !== model) {
+          throw new AgyAcpError(`AGY ACP did not confirm requested model "${model}" (possible silent downgrade)`);
+        }
+        confirmedModel = updatedModelOpt.currentValue;
+        recordEvent({ kind: 'response', method: 'session/set_config_option', config_id: initialModelOpt.id, confirmed_model: confirmedModel });
+
+        const effortOpt = findConfigOption(afterModelOptions, ['thought_level', 'effort', 'reasoning_effort'], ['thought_level', 'reasoning_effort', 'effort']);
+        if (!effortOpt) {
+          throw new AgyAcpError('AGY ACP session did not expose thought_level configOptions');
+        }
+        if (effortOpt.allowedValues.length > 0 && !effortOpt.allowedValues.includes(effort)) {
+          throw new AgyAcpError(`AGY effort "${effort}" is not among advertised ACP thought_level values`, { rpcErrorCode: -32602 });
+        }
+        const effortSet = await request('session/set_config_option', {
+          sessionId,
+          configId: effortOpt.id,
+          value: effort
+        });
+        const afterEffortOptions = parseConfigOptions(effortSet.configOptions);
+        const updatedEffortOpt = findConfigOption(afterEffortOptions, [effortOpt.id], ['thought_level', 'reasoning_effort', 'effort']);
+        const recheckedModelOpt = findConfigOption(afterEffortOptions, [initialModelOpt.id], ['model']);
+        if (!recheckedModelOpt || recheckedModelOpt.currentValue !== model) {
+          throw new AgyAcpError('AGY ACP altered confirmed model while setting thought_level');
+        }
+        if (!updatedEffortOpt || updatedEffortOpt.currentValue !== effort) {
+          throw new AgyAcpError(`AGY ACP did not confirm requested effort "${effort}" (possible silent downgrade)`);
+        }
+        confirmedEffort = updatedEffortOpt.currentValue;
+        recordEvent({ kind: 'response', method: 'session/set_config_option', config_id: effortOpt.id, confirmed_effort: confirmedEffort });
+
         promptStarted = true;
         const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
-        if (result.stopReason !== 'end_turn' || !message.trim()) throw new Error('AGY ACP did not return a complete answer');
-        // Do not equate provider-selected model metadata with independent mathematical truth.
+        if (result.error !== undefined || (result._meta && typeof result._meta === 'object' && !Array.isArray(result._meta) && (result._meta as RecordValue).error !== undefined)) {
+          throw new AgyAcpError('AGY ACP turn reported a provider error');
+        }
+        const resultUsage = extractUsage(result.usage);
+        if (resultUsage) usage = resultUsage;
+        const stopReason = typeof result.stopReason === 'string' ? result.stopReason : null;
+        recordEvent({ kind: 'response', method: 'session/prompt', stop_reason: stopReason, text_chars: message.length, ...(usage ? { usage } : {}) });
+        if (stopReason !== 'end_turn' || !message.trim()) {
+          throw new AgyAcpError('AGY ACP did not return a complete end_turn answer');
+        }
+        options.validateText?.(message);
+
+        closing = true;
+        try {
+          await request('session/close', { sessionId }, 1500);
+          recordEvent({ kind: 'response', method: 'session/close', session_id: sessionId });
+        } catch {
+          // Best-effort graceful close before process teardown; turn already succeeded.
+        }
         settled = true;
-        clearTimeout(timer);
+        succeeded = true;
+        cleanupListeners();
         lines.close();
-        child.stdin.destroy();
-        child.kill('SIGTERM');
-        resolve({ text: message, sessionId, selectedModel, cliVersion });
-      })().catch(fail);
+        await ensureStopped(true);
+        // Do not equate provider-selected metadata with independent mathematical truth.
+        resolve({
+          text: message,
+          sessionId,
+          confirmedModel,
+          confirmedEffort,
+          cliVersion,
+          ...(usage ? { usage: {
+            ...(usage.input_tokens !== undefined ? { input_tokens: usage.input_tokens } : {}),
+            ...(usage.output_tokens !== undefined ? { output_tokens: usage.output_tokens } : {}),
+            ...(usage.total_tokens !== undefined ? { total_tokens: usage.total_tokens } : {})
+          } } : {})
+        });
+      })().catch((error) => { void fail(error); });
     });
   } finally {
+    if (options.captureDirectory) {
+      try {
+        if (eventLog.length) {
+          await writeFile(join(options.captureDirectory, 'agy-acp-events.jsonl'), `${eventLog.join('\n')}\n`, 'utf8');
+        }
+        const executionRecord: JsonObject = {
+          session_id: sessionId || null,
+          trace_kind: succeeded ? 'structured' : hadExchange ? 'partial' : 'unavailable',
+          confirmed_model: confirmedModel || null,
+          confirmed_effort: confirmedEffort,
+          reported_model: null,
+          reported_effort: null,
+          cli_version: cliVersion,
+          ...(usage ? { usage: { ...usage, source: 'backend-reported' } } : {}),
+          ...(rpcErrorCode !== undefined ? { rpc_error_code: rpcErrorCode } : {}),
+          ...(eventError ? { event_error: eventError } : {})
+        };
+        await atomicJson(join(options.captureDirectory, 'adapter-execution.json'), executionRecord);
+      } catch {
+        // Parent process remains authoritative if attempt directory disappeared.
+      }
+    }
     await rm(cwd, { recursive: true, force: true });
   }
 }

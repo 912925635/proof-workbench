@@ -21,7 +21,7 @@ export interface ToolsConfig {
 }
 
 export interface VerificationConfig {
-  /** none | claude | codex | command */
+  /** none | claude | codex | agy | command */
   backend: string;
   /** Concrete model id forwarded as --model, or "" to let the backend CLI use its own default. */
   model: string;
@@ -38,7 +38,7 @@ export interface VerificationConfig {
   tools: string[];
   /** Whether a protected goal may rest on `.assumed` facts: allow (default) | forbid. Never affects the cache key. */
   assumptions: string;
-  /** Path to the claude/codex CLI when backend is claude|codex (defaults to the backend name on PATH). */
+  /** Path to the claude/codex/agy CLI when backend is claude|codex|agy (defaults to the backend name on PATH). */
   executable?: string;
   /** Fully custom verifier argv when backend is `command` (advanced escape hatch). */
   command?: string | string[];
@@ -60,7 +60,7 @@ export interface QmdProverConfig {
 }
 
 /** The verifier backends a config may name. An unrecognized value is a ConfigError. */
-export const VERIFIER_BACKENDS = ['none', 'claude', 'codex', 'command'];
+export const VERIFIER_BACKENDS = ['none', 'claude', 'codex', 'agy', 'command'];
 
 const defaults: QmdProverConfig = {
   project: { exclude: ['.qmd-prover'] },
