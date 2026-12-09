@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile, appendFile, cp } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { bindSource, sourceStatus, reviewSource } from '../skills/qmd-prover/src/core/workbench/bindings.js';
 import { resolveSpan } from '../skills/qmd-prover/src/core/workbench/tex.js';
@@ -409,4 +412,125 @@ process.stdout.write(JSON.stringify({type:'turn.completed',usage:{input_tokens:1
   assert.match(html, /blocked-by-silent-repair/);
   assert.match(html, /silent-repair/);
   assert.doesNotMatch(html, /<script>xss/);
+});
+
+test('multi-fact coverage_map, assumed footprints, inconclusive alignment, disproved verdicts, and CLI sources status with real pandoc', async (t) => {
+  // 1. Multi-fact coverage_map requires every mapped QMD fact to verify before verified-against-source
+  {
+    const f = await fixture(t);
+    process.env.QMD_PROVER_VERIFIER = verifier;
+    await writeFile(path.join(f.root, 'work.qmd'), [
+      result('lem-step-a', 'Step A.', { proofText: 'Proof A.' }),
+      result('lem-step-b', 'Step B.'),
+      result('lem-trace', 'Combined claim.', { proofText: 'By @lem-step-a.' })
+    ].join('\n'));
+    const manifest = JSON.parse(await readFile(f.manifest, 'utf8'));
+    manifest.coverage_map = [{ source_index: 0, qmd_ids: ['lem-step-a', 'lem-step-b'] }];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+
+    await inspectProject(f.root, options);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding) }, options);
+
+    // lem-step-b is open -> manuscript-math-pending
+    let mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'manuscript-math-pending');
+    assert.equal(mr.applies_to_manuscript, false);
+
+    // lem-step-b is rejected -> manuscript-math-rejected
+    await writeFile(path.join(f.root, 'work.qmd'), [
+      result('lem-step-a', 'Step A.', { proofText: 'Proof A.' }),
+      result('lem-step-b', 'Step B.', { proofText: 'INVALID B.' }),
+      result('lem-trace', 'Combined claim.', { proofText: 'By @lem-step-a.' })
+    ].join('\n'));
+    await inspectProject(f.root, options);
+    await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0])
+    }, options);
+    mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'manuscript-math-rejected');
+    assert.equal(mr.applies_to_manuscript, true);
+    assert.equal(mr.attribution, 'manuscript');
+
+    // Both verified -> verified-against-source
+    await writeFile(path.join(f.root, 'work.qmd'), [
+      result('lem-step-a', 'Step A.', { proofText: 'Proof A.' }),
+      result('lem-step-b', 'Step B.', { proofText: 'Proof B.' }),
+      result('lem-trace', 'Combined claim.', { proofText: 'By @lem-step-a.' })
+    ].join('\n'));
+    await inspectProject(f.root, options);
+    await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0])
+    }, options);
+    mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'verified-against-source');
+    assert.equal(mr.applies_to_manuscript, true);
+  }
+
+  // 2. Assumed dependency footprint, disproved global status, inconclusive alignment, and contradictory unmarked_additions
+  {
+    const f = await fixture(t);
+    process.env.QMD_PROVER_VERIFIER = verifier;
+    await writeFile(path.join(f.root, 'work.qmd'), [
+      result('lem-helper', 'Unproved helper.', { assumed: true }),
+      result('lem-trace', 'Main claim.', { proofText: 'Follows from @lem-helper.' })
+    ].join('\n'));
+    await inspectProject(f.root, options);
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    await assert.rejects(
+      reviewSource(f.root, String(binding.binding_id), {
+        evidence: await attest(f.root, binding, { ...alignment, unmarked_additions: true })
+      }, options),
+      /unmarked additions/
+    );
+    const inconclusive = await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, binding, {
+        statement_alignment: 'inconclusive', proof_coverage: 'inconclusive', explanation: 'Quantifier scope unclear.', issues: []
+      })
+    }, options);
+    assert.equal(inconclusive.binding_status, 'needs-review');
+    let mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'blocked-by-alignment');
+    assert.equal(mr.applies_to_manuscript, false);
+
+    await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding) }, options);
+    mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'verified-against-source');
+    assert.deepEqual(mr.assumptions, ['lem-helper']);
+
+    // Globally disproved claim maps to manuscript-math-rejected
+    await writeFile(path.join(f.root, 'work.qmd'), result('lem-trace', 'False claim.', { proofText: 'Counterexample.', disproof: true }));
+    const disprovedMath = await inspectProject(f.root, options);
+    assert.equal(disprovedMath.verification.global_disproved, 1);
+    await reviewSource(f.root, String(binding.binding_id), {
+      evidence: await attest(f.root, ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0])
+    }, options);
+    mr = ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0].manuscript_review as JsonObject;
+    assert.equal(mr.status, 'manuscript-math-rejected');
+    assert.equal(mr.applies_to_manuscript, true);
+    assert.equal(mr.attribution, 'manuscript');
+    assert.equal(mr.mathematical_status, 'disproved');
+  }
+
+  // 3. CLI workbench sources status with real pandoc (when installed)
+  {
+    const f = await fixture(t);
+    const cli = fileURLToPath(new URL('../skills/qmd-prover/scripts/qmd-prover.js', import.meta.url));
+    const pandocCmd = existsSync('/usr/bin/pandoc') ? '/usr/bin/pandoc' : options.pandoc;
+    const binding = await bindSource(f.root, 'lem-trace', f.manifest, { pandoc: pandocCmd });
+    await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding) }, { pandoc: pandocCmd });
+    const cliOut = await new Promise<JsonObject>((resolve, reject) => {
+      execFile(process.execPath, [cli, 'workbench', 'sources', 'status', '@lem-trace'], {
+        cwd: f.root,
+        env: { ...process.env, QMD_PROVER_PANDOC: pandocCmd }
+      }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(JSON.parse(stdout) as JsonObject);
+      });
+    });
+    assert.equal(cliOut.ok, true);
+    const row = (cliOut.bindings as JsonObject[])[0];
+    assert.equal(row.binding_status, 'aligned');
+    assert.equal((row.manuscript_review as JsonObject).status, 'manuscript-math-pending');
+  }
 });
