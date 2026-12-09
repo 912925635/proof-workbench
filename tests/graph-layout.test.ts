@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assignLayers, layoutGraph, transitiveReduction } from '../skills/qmd-prover/src/commands/render/layout.js';
-import { graphSvg } from '../skills/qmd-prover/src/commands/render/index.js';
-import type { DependencyGraph } from '../skills/qmd-prover/src/core/semantic/dependency-graph.js';
+import { assignLayers, layoutGraph, transitiveReduction } from '../skills/proof-workbench/src/commands/render/layout.js';
+import { graphSvg } from '../skills/proof-workbench/src/commands/render/index.js';
+import type { DependencyGraph } from '../skills/proof-workbench/src/core/semantic/dependency-graph.js';
 
 function makeGraph(ids: string[], edges: Array<[string, string]>, cycles: string[][] = []): DependencyGraph {
   return {

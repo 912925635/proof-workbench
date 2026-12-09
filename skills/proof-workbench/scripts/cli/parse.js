@@ -1,0 +1,385 @@
+import { resolveHelpPath } from './help.js';
+import { KINDS, ORIGINS, SETS, STATUSES } from './filters.js';
+import { boundedInteger } from '../core/graph/algorithms.js';
+const optionString = (value) => typeof value === 'string' ? value : undefined;
+/** Split off a `--print` flag, rejecting duplicates, and return the remaining args. */
+function presentation(args) {
+    if (args.filter((item) => item === '--print').length > 1)
+        throw new Error('Duplicate option --print');
+    return { print: args.includes('--print'), args: args.filter((item) => item !== '--print') };
+}
+/** Pull an optional boolean flag out of an argument list, rejecting duplicates. */
+function extractFlag(args, flag) {
+    const occurrences = args.filter((item) => item === flag).length;
+    if (occurrences > 1)
+        throw new Error(`Duplicate option ${flag}`);
+    return { present: occurrences === 1, args: args.filter((item) => item !== flag) };
+}
+function enumOption(name, value, allowed) {
+    if (value !== undefined && !allowed.includes(value))
+        throw new Error(`--${name} must be one of: ${allowed.join(', ')}`);
+    return value;
+}
+/** Parse `--name value` options and boolean `--flag`s into a map, collecting positionals. */
+function optionValues(args, names, flags = new Set()) {
+    const options = {};
+    const positionals = [];
+    for (let index = 0; index < args.length; index += 1) {
+        const name = args[index];
+        if (!name.startsWith('--')) {
+            positionals.push(name);
+            continue;
+        }
+        const key = name.slice(2);
+        if (flags.has(key)) {
+            if (options[key.replaceAll('-', '')] === true)
+                throw new Error(`Duplicate option ${name}`);
+            options[key.replaceAll('-', '')] = true;
+            continue;
+        }
+        if (!names.has(key))
+            throw new Error(`Unknown option ${name}`);
+        if (!args[index + 1] || args[index + 1].startsWith('--'))
+            throw new Error(`Missing value for ${name}`);
+        if (Object.hasOwn(options, key.replaceAll('-', '')))
+            throw new Error(`Duplicate option ${name}`);
+        options[key.replaceAll('-', '')] = args[index + 1];
+        index += 1;
+    }
+    return { positionals, options };
+}
+// ---------------------------------------------------------------------------
+// Dependency operation resolution. Several operations are multi-word (`reverse
+// dependencies`, `alternative paths`, `unused imports`); the
+// longest matching token sequence wins, and a directly typed hyphenated form
+// (e.g. `reverse-dependencies`) is rejected as retired.
+// ---------------------------------------------------------------------------
+// The command-name tokens for every `dependency` operation, longest sequence
+// winning during resolution. Exported so the help-coverage test can derive the
+// documented command surface from this single source rather than restating it.
+export const DEPENDENCY_OPERATIONS = [
+    ['dependencies'], ['reverse', 'dependencies'], ['impact'], ['frontier'], ['assumptions'], ['path'],
+    ['alternative', 'paths'], ['cycles'], ['findings'], ['unused', 'imports'], ['unused', 'exports'],
+    ['isolated'], ['unreachable'], ['ready'], ['reused'], ['search']
+];
+const OPERATION_NAMES = new Set(DEPENDENCY_OPERATIONS.map((sequence) => sequence.join('-')));
+function resolveOperation(tokens) {
+    const compound = DEPENDENCY_OPERATIONS.filter((sequence) => sequence.length > 1).sort((left, right) => right.length - left.length);
+    for (const sequence of compound) {
+        if (sequence.every((token, index) => tokens[index] === token)) {
+            return { operation: sequence.join('-'), tail: tokens.slice(sequence.length) };
+        }
+    }
+    return { operation: tokens[0], tail: tokens.slice(1), retired: tokens[0]?.includes('-') === true };
+}
+// ---------------------------------------------------------------------------
+// Per-command parsers. Each maps its argument tail to a Command variant.
+// ---------------------------------------------------------------------------
+function parseHelp(args) {
+    let pathArgs;
+    const direct = args[0] === 'help';
+    if (direct)
+        pathArgs = args.slice(1);
+    else {
+        const index = args.findIndex((item) => item === 'help' || item === '--help' || item === '-h');
+        if (index < 0)
+            return null;
+        pathArgs = args.slice(0, index);
+    }
+    return { kind: 'help', of: resolveHelpPath(pathArgs, direct) };
+}
+function parseDoctor(rest) {
+    const parsed = presentation(rest);
+    if (parsed.args.length)
+        throw new Error('doctor accepts only --print');
+    return { kind: 'doctor', print: parsed.print };
+}
+function parseInit(rest) {
+    const allowed = new Set(['--adopt-existing', '--append-contract', '--sync-contract']);
+    const positional = rest.find((item) => !item.startsWith('--'));
+    if (positional)
+        throw new Error(`init accepts no positional arguments; received: ${positional}`);
+    const unknown = rest.find((item) => !allowed.has(item));
+    if (unknown)
+        throw new Error(`Unknown init option: ${unknown}`);
+    if (new Set(rest).size !== rest.length)
+        throw new Error(`Duplicate init option: ${rest.find((item, index) => rest.indexOf(item) !== index)}`);
+    if (rest.length > 1)
+        throw new Error('The init mutation options --adopt-existing, --append-contract, and --sync-contract are mutually exclusive');
+    return {
+        kind: 'init',
+        adoptExisting: rest.includes('--adopt-existing'),
+        appendContract: rest.includes('--append-contract'),
+        syncContract: rest.includes('--sync-contract')
+    };
+}
+function parseInstall(rest) {
+    let scope = 'local';
+    let host = 'claude';
+    let dir;
+    for (let index = 0; index < rest.length; index += 1) {
+        const arg = rest[index];
+        if (arg === '--global' || arg === '-g')
+            scope = 'global';
+        else if (arg === '--local')
+            scope = 'local';
+        else if (arg === '--codex')
+            host = 'codex';
+        else if (arg === '--claude')
+            host = 'claude';
+        else if (arg === '--dir') {
+            const value = rest[index + 1];
+            if (!value || value.startsWith('--'))
+                throw new Error('--dir requires a path');
+            dir = value;
+            index += 1;
+        }
+        else {
+            throw new Error(`Unknown install option: ${arg}. Run proof-workbench help install.`);
+        }
+    }
+    if (dir !== undefined && scope === 'global')
+        throw new Error('--dir applies only to a local (per-project) install; drop --global/-g');
+    return { kind: 'install', scope, host, dir };
+}
+function parseInspect(rest) {
+    const graphFlag = extractFlag(rest, '--graph');
+    const { print, args } = presentation(graphFlag.args);
+    const graph = graphFlag.present;
+    const [subcommand, ...tail] = args;
+    if (subcommand === 'project') {
+        if (tail.length)
+            throw new Error('inspect project accepts only --print and --graph');
+        return { kind: 'inspect', sub: 'project', print, graph };
+    }
+    if (subcommand === 'fact') {
+        if (tail.length !== 1)
+            throw new Error(`inspect ${subcommand} requires one semantic ID and optional --print and --graph`);
+        if (!tail[0].replace(/^@/, '').trim())
+            throw new Error('inspect fact requires a non-empty semantic ID');
+        return { kind: 'inspect', sub: 'fact', id: tail[0], print, graph };
+    }
+    if (subcommand === 'path') {
+        if (tail.length !== 1)
+            throw new Error('inspect path requires one QMD file or folder and optional --print and --graph');
+        return { kind: 'inspect', sub: 'path', target: tail[0], print, graph };
+    }
+    throw new Error('inspect requires project, fact, or path');
+}
+function parseDependencySearch(tail, print) {
+    const valueOptions = new Set(['kind', 'status', 'set', 'origin', 'path', 'related-to', 'frontier-of', 'used-by', 'depends-on', 'affected-by']);
+    const flags = new Set(['reverse', 'direct', 'cycle-participant']);
+    const extracted = optionValues(tail, valueOptions, flags);
+    if (extracted.positionals.length > 1)
+        throw new Error('dependency search accepts at most one query');
+    const filters = {
+        kind: enumOption('kind', optionString(extracted.options.kind), KINDS),
+        status: enumOption('status', optionString(extracted.options.status), STATUSES),
+        set: enumOption('set', optionString(extracted.options.set), SETS),
+        origin: enumOption('origin', optionString(extracted.options.origin), ORIGINS),
+        path: optionString(extracted.options.path),
+        relatedTo: optionString(extracted.options.relatedto),
+        frontierOf: optionString(extracted.options.frontierof),
+        usedBy: optionString(extracted.options.usedby),
+        dependsOn: optionString(extracted.options.dependson),
+        affectedBy: optionString(extracted.options.affectedby),
+        reverse: extracted.options.reverse === true,
+        direct: extracted.options.direct === true,
+        cycleParticipant: extracted.options.cycleparticipant === true
+    };
+    return { kind: 'dependency', sub: 'search', query: extracted.positionals[0], filters, print };
+}
+function parseDependency(rest) {
+    const { print, args } = presentation(rest);
+    const { operation, tail, retired } = resolveOperation(args);
+    if (!operation)
+        throw new Error('dependency requires an operation. Run proof-workbench help dependency.');
+    if (retired || !OPERATION_NAMES.has(operation))
+        throw new Error(`Unknown dependency command: ${operation}. Run proof-workbench help dependency.`);
+    const op = operation;
+    if (op === 'search')
+        return parseDependencySearch(tail, print);
+    if (op === 'alternative-paths') {
+        const extracted = optionValues(tail, new Set(['limit', 'max-depth']));
+        if (extracted.positionals.length !== 2)
+            throw new Error('dependency alternative paths requires two semantic IDs');
+        const maxPaths = extracted.options.limit === undefined ? undefined : boundedInteger(extracted.options.limit, 5, { name: '--limit', min: 1, max: 25 });
+        const maxDepth = extracted.options.maxdepth === undefined ? undefined : boundedInteger(extracted.options.maxdepth, 64, { name: '--max-depth', min: 1, max: 100 });
+        return { kind: 'dependency', sub: 'alternative-paths', from: extracted.positionals[0], to: extracted.positionals[1], maxPaths, maxDepth, print };
+    }
+    if (op === 'reused') {
+        const extracted = optionValues(tail, new Set(['limit']));
+        if (extracted.positionals.length)
+            throw new Error('dependency reused accepts only --limit N and --print');
+        const limit = extracted.options.limit === undefined ? undefined : boundedInteger(extracted.options.limit, 20, { name: '--limit', min: 1, max: 1000 });
+        return { kind: 'dependency', sub: 'reused', limit, print };
+    }
+    const unknownOption = tail.find((item) => item.startsWith('--'));
+    if (unknownOption)
+        throw new Error(`Unknown option ${unknownOption}`);
+    if (op === 'path') {
+        if (tail.length !== 2)
+            throw new Error('dependency path requires 2 semantic IDs');
+        return { kind: 'dependency', sub: 'path', from: tail[0], to: tail[1], print };
+    }
+    if (op === 'dependencies' || op === 'reverse-dependencies' || op === 'impact' || op === 'frontier' || op === 'assumptions') {
+        if (tail.length !== 1)
+            throw new Error(`dependency ${op.replaceAll('-', ' ')} requires 1 semantic ID`);
+        return { kind: 'dependency', sub: op, id: tail[0], print };
+    }
+    if (tail.length)
+        throw new Error(`dependency ${op.replaceAll('-', ' ')} accepts no positional arguments`);
+    return { kind: 'dependency', sub: op, print };
+}
+function parseCheck(rest) {
+    const parsed = presentation(rest);
+    const [subcommand, ...tail] = parsed.args;
+    if (subcommand !== 'staleness')
+        throw new Error('check requires the staleness subcommand. Run proof-workbench help check.');
+    if (tail.length)
+        throw new Error('check staleness accepts only --print');
+    return { kind: 'check', sub: 'staleness', print: parsed.print };
+}
+function parseVerification(rest) {
+    const [subcommand, value, ...tail] = rest;
+    if (subcommand === 'list') {
+        if (value !== undefined)
+            throw new Error('verification list accepts no options');
+        return { kind: 'verification', sub: 'list' };
+    }
+    if (subcommand === 'show') {
+        if (!value)
+            throw new Error('verification show requires a submission ID. Run proof-workbench verification list to discover IDs.');
+        if (tail.length)
+            throw new Error('verification show accepts only a submission ID');
+        return { kind: 'verification', sub: 'show', submissionId: value };
+    }
+    throw new Error('verification requires the list or show subcommand. Run proof-workbench help verification.');
+}
+function parseWorkbench(rest) {
+    const [group, sub, ...tail] = rest;
+    if (group === 'render' && sub === undefined)
+        return { kind: 'workbench', action: 'render' };
+    if (group === 'watch' && tail.length === 0 && (sub === undefined || !sub.startsWith('--')))
+        return { kind: 'workbench', action: 'watch', id: sub };
+    if (group === 'history' && sub === 'fact' && tail.length === 1)
+        return { kind: 'workbench', action: 'history-fact', id: tail[0] };
+    if (group === 'history' && sub === 'compare' && tail.length === 2)
+        return { kind: 'workbench', action: 'history-compare', left: tail[0], right: tail[1] };
+    if (group === 'costs') {
+        const parsed = optionValues([sub, ...tail].filter((value) => value !== undefined), new Set(['rates']), new Set());
+        if (parsed.positionals.length > 1)
+            throw new Error('costs accepts optional RUN_ID and --rates FILE');
+        return { kind: 'workbench', action: 'costs', runId: parsed.positionals[0], rates: optionString(parsed.options.rates) };
+    }
+    if (group === 'jobs' && sub === 'plan') {
+        const parsed = optionValues(tail, new Set(['save']), new Set());
+        const [scope, fact] = parsed.positionals;
+        if (scope !== 'project' && !(scope === 'fact' && fact && parsed.positionals.length === 2))
+            throw new Error('jobs plan requires project or fact @ID');
+        if (scope === 'project' && parsed.positionals.length !== 1)
+            throw new Error('jobs plan project accepts no fact');
+        return { kind: 'workbench', action: 'jobs-plan', scope, fact, save: optionString(parsed.options.save) };
+    }
+    if (group === 'jobs' && sub === 'run') {
+        const parsed = optionValues(tail, new Set(['jobs']), new Set(['recheck']));
+        if (parsed.positionals.length !== 1)
+            throw new Error('jobs run requires PLAN_FILE');
+        const jobs = parsed.options.jobs === undefined ? 1 : Number(parsed.options.jobs);
+        if (!Number.isInteger(jobs) || jobs < 1 || jobs > 3)
+            throw new Error('--jobs must be 1, 2 or 3');
+        return { kind: 'workbench', action: 'jobs-run', file: parsed.positionals[0], jobs, recheck: parsed.options.recheck === true };
+    }
+    if (group === 'jobs' && sub === 'status' && tail.length === 1)
+        return { kind: 'workbench', action: 'jobs-status', id: tail[0] };
+    if (group === 'jobs' && (sub === 'pause' || sub === 'resume' || sub === 'cancel') && tail.length === 1)
+        return { kind: 'workbench', action: 'jobs-control', id: tail[0], control: sub };
+    if (group === 'jobs' && sub === 'retry' && tail.length === 1)
+        return { kind: 'workbench', action: 'jobs-retry', id: tail[0] };
+    if (group === 'jobs' && sub === 'recover') {
+        const parsed = optionValues(tail, new Set(['reason']), new Set());
+        const reason = optionString(parsed.options.reason);
+        if (parsed.positionals.length || !reason?.trim())
+            throw new Error('jobs recover requires --reason TEXT');
+        return { kind: 'workbench', action: 'jobs-recover', reason };
+    }
+    if (group === 'sessions' && sub === 'list') {
+        const parsed = optionValues(tail, new Set(['fact']), new Set());
+        if (parsed.positionals.length)
+            throw new Error('sessions list accepts only --fact');
+        return { kind: 'workbench', action: 'sessions-list', fact: optionString(parsed.options.fact) };
+    }
+    if (group === 'sessions' && sub === 'show') {
+        const parsed = optionValues(tail, new Set(['source']), new Set());
+        if (parsed.positionals.length !== 1)
+            throw new Error('sessions show requires an attempt ID');
+        const source = enumOption('source', optionString(parsed.options.source), ['events', 'rollout']) ?? 'events';
+        return { kind: 'workbench', action: 'sessions-show', id: parsed.positionals[0], source: source };
+    }
+    if (group === 'sessions' && sub === 'resume') {
+        const parsed = optionValues(tail, new Set(), new Set(['launch']));
+        if (parsed.positionals.length !== 1)
+            throw new Error('sessions resume requires an attempt ID');
+        return { kind: 'workbench', action: 'sessions-resume', id: parsed.positionals[0], launch: parsed.options.launch === true };
+    }
+    if (group === 'sources' && sub === 'bind') {
+        const parsed = optionValues(tail, new Set(['manifest']), new Set());
+        const manifest = optionString(parsed.options.manifest);
+        if (parsed.positionals.length !== 1 || !manifest)
+            throw new Error('sources bind requires @ID --manifest FILE');
+        return { kind: 'workbench', action: 'sources-bind', id: parsed.positionals[0], manifest };
+    }
+    if (group === 'sources' && sub === 'status') {
+        if (tail.length > 1 || tail.some((value) => value.startsWith('--')))
+            throw new Error('sources status accepts only an optional fact ID');
+        return { kind: 'workbench', action: 'sources-status', fact: tail[0] };
+    }
+    if (group === 'sources' && sub === 'review') {
+        const parsed = optionValues(tail, new Set(['evidence', 'backend', 'model', 'effort', 'executable']), new Set());
+        const settings = Object.fromEntries(Object.entries(parsed.options).map(([key, value]) => [key, String(value)]));
+        if (parsed.positionals.length !== 1)
+            throw new Error('sources review requires a binding ID');
+        if (settings.evidence) {
+            if (Object.keys(settings).length !== 1)
+                throw new Error('--evidence cannot be combined with AI options');
+        }
+        else if (settings.backend !== 'codex' || !settings.model)
+            throw new Error('sources review requires --evidence FILE or --backend codex --model MODEL');
+        if (settings.effort)
+            enumOption('effort', settings.effort, ['low', 'medium', 'high', 'xhigh', 'max']);
+        return { kind: 'workbench', action: 'sources-review', id: parsed.positionals[0], settings };
+    }
+    throw new Error('Run proof-workbench help workbench for supported commands');
+}
+function parseRender(rest) {
+    if (rest.some((item) => item !== '--allow-errors') || rest.filter((item) => item === '--allow-errors').length > 1) {
+        throw new Error('render accepts only optional --allow-errors');
+    }
+    return { kind: 'render', allowErrors: rest.includes('--allow-errors') };
+}
+/** Pure map from argv to a fully-validated Command. Throws on invalid usage. */
+export function parseCommand(args) {
+    if (args.length === 0)
+        return { kind: 'usage' };
+    if (args[0] === 'version' || args[0] === '--version' || args[0] === '-v') {
+        if (args.length > 1)
+            throw new Error('version accepts no arguments');
+        return { kind: 'version' };
+    }
+    const help = parseHelp(args);
+    if (help !== null)
+        return help;
+    const [command, ...rest] = args;
+    switch (command) {
+        case 'doctor': return parseDoctor(rest);
+        case 'install': return parseInstall(rest);
+        case 'init': return parseInit(rest);
+        case 'inspect': return parseInspect(rest);
+        case 'dependency': return parseDependency(rest);
+        case 'check': return parseCheck(rest);
+        case 'verification': return parseVerification(rest);
+        case 'workbench': return parseWorkbench(rest);
+        case 'render': return parseRender(rest);
+        default: throw new Error(`Unknown command: ${command}. Run proof-workbench help.`);
+    }
+}

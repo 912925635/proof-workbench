@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { AgyAcpError, runAgyAcp } from '../skills/qmd-prover/src/verifiers/agy-acp.js';
+import { AgyAcpError, runAgyAcp } from '../skills/proof-workbench/src/verifiers/agy-acp.js';
 
 const model = 'gemini-4-neon';
 

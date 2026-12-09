@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { ConfigError, loadConfig, parseSimpleYaml } from '../skills/qmd-prover/src/core/infrastructure/config.js';
-import { checkerContract, configured, verifierCommand } from '../skills/qmd-prover/src/core/verification/protocol.js';
+import { ConfigError, loadConfig, parseSimpleYaml } from '../skills/proof-workbench/src/core/infrastructure/config.js';
+import { checkerContract, configured, verifierCommand } from '../skills/proof-workbench/src/core/verification/protocol.js';
 import { bareProject, must } from './support.js';
 
 test('config parser: value types, trailing comments, and quote/bracket protection', () => {
@@ -87,6 +87,7 @@ test('loadConfig: an unrecognized backend is a ConfigError; valid backends pass'
 });
 
 test('backend: none disables verification even with a leftover command; command still runs', () => {
+  delete process.env.PROOF_WORKBENCH_VERIFIER;
   delete process.env.QMD_PROVER_VERIFIER;
   const withCommand = { verification: { backend: 'none', command: ['node', 'v.js'] } };
   assert.equal(configured(withCommand), false);

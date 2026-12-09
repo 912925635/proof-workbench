@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { fakePandoc, here, project, result } from './support.js';
 interface ProcessError extends Error { code?: string | number | null }
 interface ProcessResult { error: ProcessError | null; stdout: string; stderr: string }
 
-const cli = path.join(here, '..', 'skills', 'qmd-prover', 'scripts', 'qmd-prover.js');
+const cli = path.join(here, '..', 'skills', 'proof-workbench', 'scripts', 'proof-workbench.js');
 
 function run(root: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<ProcessResult> {
   return new Promise((resolve) => execFile(process.execPath, [cli, ...args], { cwd: root, env },
@@ -65,9 +65,9 @@ test('version reports engine versions and the compatibility gate warns without r
   // A project command still runs (exit 2 is the domain result, not a refusal) and
   // prints the same drift as stderr warnings.
   const inspected = await run(root, ['dependency', 'cycles']);
-  assert.match(inspected.stderr, /qmd-prover: warning: Project snapshot uses data schema v/);
-  assert.match(inspected.stderr, /qmd-prover: warning: Project AGENTS\.md carries contract v1/);
-  assert.match(inspected.stderr, /qmd-prover: warning: Cached verifier decisions use protocol v/);
+  assert.match(inspected.stderr, /proof-workbench: warning: Project snapshot uses data schema v/);
+  assert.match(inspected.stderr, /proof-workbench: warning: Project AGENTS\.md carries contract v1/);
+  assert.match(inspected.stderr, /proof-workbench: warning: Cached verifier decisions use protocol v/);
 });
 
 test('install places the docs-only skill in the cwd project and reports activation guidance', async () => {
@@ -77,10 +77,10 @@ test('install places the docs-only skill in the cwd project and reports activati
   const outcome = JSON.parse(installed.stdout);
   assert.equal(outcome.operation, 'install-skill');
   assert.equal(outcome.scope, 'local');
-  // Runs in the cwd, so a bare (local) install targets that project — not the qmd-prover repo.
+  // Runs in the cwd, so a bare (local) install targets that project — not the ProofWorkbench repo.
   // Compare actual directories, resolving macOS symlinks and Windows 8.3 path aliases.
   const { realpath } = await import('node:fs/promises');
-  const expectedDestination = path.join(root, '.claude', 'skills', 'qmd-prover');
+  const expectedDestination = path.join(root, '.claude', 'skills', 'proof-workbench');
   assert.equal(await realpath(outcome.destination), await realpath(expectedDestination));
 
   const entries = await import('node:fs/promises').then((fs) => fs.readdir(outcome.destination));
@@ -104,6 +104,7 @@ test('doctor and verification list make prerequisites and submission IDs discove
   const health = JSON.parse(doctor.stdout);
   assert.equal(health.dependencies.node.available, true);
   assert.equal(health.dependencies.pandoc.available, false);
+  assert.match(health.dependencies.pandoc.remediation, /PROOF_WORKBENCH_PANDOC/);
   assert.match(health.dependencies.pandoc.remediation, /QMD_PROVER_PANDOC/);
 
   const checks = path.join(root, '.qmd-prover', 'verification', 'checks');
@@ -169,4 +170,59 @@ test('dependency failures deduplicate IDs and distinguish uncomputed analysis fr
   });
   assert.equal(same.error?.code, 2);
   assert.equal(JSON.parse(same.stdout).diagnostics.filter((item: { code: string }) => item.code === 'FACT_UNKNOWN').length, 1);
+});
+
+test('rebrand preserves exact package version, dual CLI bin aliases, Codex skill install, and env var precedence', async () => {
+  const pkg = JSON.parse(await readFile(path.join(here, '..', 'package.json'), 'utf8')) as {
+    name: string;
+    version: string;
+    bin: Record<string, string>;
+  };
+  assert.equal(pkg.name, 'proof-workbench');
+  assert.deepEqual(pkg.bin, {
+    'proof-workbench': 'skills/proof-workbench/scripts/proof-workbench.js',
+    'qmd-prover': 'skills/proof-workbench/scripts/proof-workbench.js'
+  });
+
+  const root = await project();
+  const versionRes = await run(root, ['version']);
+  assert.equal(versionRes.error, null);
+  assert.equal(JSON.parse(versionRes.stdout).tool, pkg.version);
+  assert.notEqual(JSON.parse(versionRes.stdout).tool, '0.0.0');
+
+  const codexInstall = await run(root, ['install', '--codex']);
+  assert.equal(codexInstall.error, null);
+  const installed = JSON.parse(codexInstall.stdout) as { destination: string };
+  const { realpath, readdir } = await import('node:fs/promises');
+  assert.equal(await realpath(installed.destination), await realpath(path.join(root, '.codex', 'skills', 'proof-workbench')));
+  const codexEntries = await readdir(installed.destination);
+  assert.ok(codexEntries.includes('SKILL.md'));
+  assert.ok(!codexEntries.includes('src') && !codexEntries.includes('scripts'));
+  assert.match(await readFile(path.join(installed.destination, 'SKILL.md'), 'utf8'), /^---\r?\nname: proof-workbench\r?\n/);
+
+  const baseEnv: NodeJS.ProcessEnv = { ...process.env, PATH: path.dirname(process.execPath) };
+  for (const key of ['PROOF_WORKBENCH_PANDOC', 'PROOF_WORKBENCH_VERIFIER', 'QMD_PROVER_PANDOC', 'QMD_PROVER_VERIFIER']) {
+    delete baseEnv[key];
+  }
+  const legacyOnly = JSON.parse((await run(root, ['doctor'], {
+    ...baseEnv, QMD_PROVER_PANDOC: fakePandoc, QMD_PROVER_VERIFIER: 'legacy-verifier-bin'
+  })).stdout);
+  assert.equal(legacyOnly.dependencies.pandoc.command, fakePandoc);
+  assert.equal(legacyOnly.dependencies.verifier.command, 'legacy-verifier-bin');
+
+  const primaryOnly = JSON.parse((await run(root, ['doctor'], {
+    ...baseEnv, PROOF_WORKBENCH_PANDOC: 'pw-pandoc-bin', PROOF_WORKBENCH_VERIFIER: 'pw-verifier-bin'
+  })).stdout);
+  assert.equal(primaryOnly.dependencies.pandoc.command, 'pw-pandoc-bin');
+  assert.equal(primaryOnly.dependencies.verifier.command, 'pw-verifier-bin');
+
+  const bothSet = JSON.parse((await run(root, ['doctor'], {
+    ...baseEnv,
+    PROOF_WORKBENCH_PANDOC: fakePandoc,
+    QMD_PROVER_PANDOC: 'legacy-pandoc-should-lose',
+    PROOF_WORKBENCH_VERIFIER: 'pw-verifier-wins',
+    QMD_PROVER_VERIFIER: 'legacy-verifier-should-lose'
+  })).stdout);
+  assert.equal(bothSet.dependencies.pandoc.command, fakePandoc);
+  assert.equal(bothSet.dependencies.verifier.command, 'pw-verifier-wins');
 });

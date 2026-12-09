@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { compileProject } from '../skills/qmd-prover/src/core/semantic/compiler.js';
-import { verifyFacts, writeStatusProjection } from '../skills/qmd-prover/src/core/graph/verify.js';
-import { describeSourceDrift } from '../skills/qmd-prover/src/core/graph/snapshot.js';
-import { verificationContext } from '../skills/qmd-prover/src/core/verification/protocol.js';
-import { inspectProject } from '../skills/qmd-prover/src/commands/inspect/index.js';
+import { compileProject } from '../skills/proof-workbench/src/core/semantic/compiler.js';
+import { verifyFacts, writeStatusProjection } from '../skills/proof-workbench/src/core/graph/verify.js';
+import { describeSourceDrift } from '../skills/proof-workbench/src/core/graph/snapshot.js';
+import { verificationContext } from '../skills/proof-workbench/src/core/verification/protocol.js';
+import { inspectProject } from '../skills/proof-workbench/src/commands/inspect/index.js';
 import { must, options, project, result, staleVerifier, verifier } from './support.js';
 
 test('a genuine mid-run edit is SOURCE_STALE, names what drifted, and still counts the discarded call cost', async () => {

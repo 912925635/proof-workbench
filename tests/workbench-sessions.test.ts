@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { decodeCodexEvents, codexInvocation } from '../skills/qmd-prover/src/verifiers/codex-events.js';
+import { decodeCodexEvents, codexInvocation } from '../skills/proof-workbench/src/verifiers/codex-events.js';
 import { execFileSync } from 'node:child_process';
-import { listSessions, showSession, resumeSession, renderWorkbench } from '../skills/qmd-prover/src/commands/workbench/index.js';
-import { readAttempt, listAttempts, workbenchRoot, beginAttempt, finishAttempt } from '../skills/qmd-prover/src/core/workbench/attempts.js';
-import { verificationKey, buildVerifierPacket } from '../skills/qmd-prover/src/core/verification/protocol.js';
+import { listSessions, showSession, resumeSession, renderWorkbench } from '../skills/proof-workbench/src/commands/workbench/index.js';
+import { readAttempt, listAttempts, workbenchRoot, beginAttempt, finishAttempt } from '../skills/proof-workbench/src/core/workbench/attempts.js';
+import { verificationKey, buildVerifierPacket } from '../skills/proof-workbench/src/core/verification/protocol.js';
 import { options, project } from './support.js';
 import { workbenchProject, fakeCodex, codexConfig, sessionId, verdict } from './workbench-support.js';
 
 // Exercise the installed adapter paths: a source-only import has no sibling codex.js.
-const { inspectProject } = await import(new URL('../skills/qmd-prover/scripts/commands/inspect/index.js', import.meta.url).href) as typeof import('../skills/qmd-prover/src/commands/inspect/index.js');
-const { invokeVerifier } = await import(new URL('../skills/qmd-prover/scripts/core/verification/protocol.js', import.meta.url).href) as typeof import('../skills/qmd-prover/src/core/verification/protocol.js');
+const { inspectProject } = await import(new URL('../skills/proof-workbench/scripts/commands/inspect/index.js', import.meta.url).href) as typeof import('../skills/proof-workbench/src/commands/inspect/index.js');
+const { invokeVerifier } = await import(new URL('../skills/proof-workbench/scripts/core/verification/protocol.js', import.meta.url).href) as typeof import('../skills/proof-workbench/src/core/verification/protocol.js');
 
 const events = (id?: string): string => [
   ...(id ? [{ type: 'thread.started', thread_id: id }] : []),

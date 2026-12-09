@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sha256, stableJson } from '../../skills/qmd-prover/src/core/infrastructure/files.js';
+import { sha256, stableJson } from '../../skills/proof-workbench/src/core/infrastructure/files.js';
 import { object, strings, text } from './packet.js';
 import { windowsSupervisor } from './process.js';
 import type { ReviewPolicy, RolePolicy } from './types.js';
@@ -85,8 +85,8 @@ export async function loadPolicy(file: string): Promise<LoadedPolicy> {
   };
   if (policy.min_inference_obligations! > policy.max_obligations) throw new Error('min_inference_obligations exceeds max_obligations');
   const modules = ['types', 'packet', 'prompts', 'decomposition', 'faithfulness', 'policy', 'roles', 'process', 'review', 'report', 'cli', 'codex-adapter'];
-  const implementation = await Promise.all([...modules.map((name) => `${name}.ts`), '../../skills/qmd-prover/src/core/infrastructure/windows-job.cs',
-    '../../skills/qmd-prover/src/core/infrastructure/executables.ts'].map(async (name) => ({
+  const implementation = await Promise.all([...modules.map((name) => `${name}.ts`), '../../skills/proof-workbench/src/core/infrastructure/windows-job.cs',
+    '../../skills/proof-workbench/src/core/infrastructure/executables.ts'].map(async (name) => ({
     name, hash: sha256(await readFile(new URL(`./${name}`, import.meta.url)))
   })));
   const { roles: _locations, ...settings } = policy;

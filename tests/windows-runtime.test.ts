@@ -17,7 +17,7 @@ test('Windows cold helper initialization is safe across processes and simultaneo
   const probe = path.join(root, 'probe.mjs');
   const runner = process.env.QMD_TEST_RUNNER
     ? pathToFileURL(process.env.QMD_TEST_RUNNER).href
-    : new URL('../skills/qmd-prover/src/core/infrastructure/process.ts', import.meta.url).href;
+    : new URL('../skills/proof-workbench/src/core/infrastructure/process.ts', import.meta.url).href;
   await writeFile(probe, `import { runManaged } from ${JSON.stringify(runner)};
 const replies = await Promise.all([1,2].map(async () => {
   const result = await runManaged(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], 'cold runtime ∀x∈ℂ', { env: process.env, timeoutMs: 5000 });

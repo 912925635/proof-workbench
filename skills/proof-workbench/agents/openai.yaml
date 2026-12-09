@@ -1,0 +1,4 @@
+interface:
+  display_name: "ProofWorkbench"
+  short_description: "Develop and verify semantic QMD mathematics"
+  default_prompt: "Use $proof-workbench to initialize or continue this mathematical project from my natural-language request."

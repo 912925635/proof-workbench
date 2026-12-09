@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { sha256, stableJson } from '../../skills/qmd-prover/src/core/infrastructure/files.js';
-import { VERIFIER_PROTOCOL_VERSION, verificationKey } from '../../skills/qmd-prover/src/core/verification/protocol.js';
-import { SCHEMA_VERSION } from '../../skills/qmd-prover/src/core/shared/core.js';
-import type { VerifierPacket } from '../../skills/qmd-prover/src/core/verification/protocol.js';
+import { sha256, stableJson } from '../../skills/proof-workbench/src/core/infrastructure/files.js';
+import { VERIFIER_PROTOCOL_VERSION, verificationKey } from '../../skills/proof-workbench/src/core/verification/protocol.js';
+import { SCHEMA_VERSION } from '../../skills/proof-workbench/src/core/shared/core.js';
+import type { VerifierPacket } from '../../skills/proof-workbench/src/core/verification/protocol.js';
 import type { ReviewRequest } from './types.js';
 
 export function object(value: unknown, label: string): Record<string, unknown> {

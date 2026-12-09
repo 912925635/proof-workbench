@@ -1,12 +1,14 @@
-# qmd-prover
+# ProofWorkbench
 
-This fork adds experimental [shadow proof decomposition and faithfulness
-review](docs/designs/proof-review-shadow.md). The checkout-only tooling produces
-separate reports; preparation does not verify a proof or change the upstream
-engine's verdicts. The original project is
-[powergiant/qmd-prover](https://github.com/powergiant/qmd-prover).
+ProofWorkbench is an independently maintained MIT-licensed mathematical research and proof
+review workbench derived from [powergiant/qmd-prover](https://github.com/powergiant/qmd-prover)
+(retaining upstream copyright notices in [LICENSE](LICENSE)). In addition to the upstream QMD
+engine, this project adds proof-review workbench tracing, TeX–QMD source-faithful binding and
+review gates, Antigravity (AGY) ACP verifier support, and checkout-only [shadow proof
+decomposition and faithfulness review](docs/designs/proof-review-shadow.md).
 
-qmd-prover is an add-on for your AI coding assistant — **Claude Code** or **Codex** — that helps it
+ProofWorkbench (`proof-workbench`, keeping `qmd-prover` as a CLI alias and `.qmd-prover/` as the
+compatible project state directory) is an add-on for your AI coding assistant — **Claude Code** or **Codex** — that helps it
 write and check real mathematics. It sets up a discipline for writing proofs, and then checks that the discipline was followed.
 
 **The discipline.** Your mathematics is written in plain-text `.qmd` files. A `.qmd` file is just an
@@ -120,17 +122,17 @@ From here on you only talk to it. You do not type any more commands.
 
 Say to your assistant:
 
-> **"Install the qmd-prover skill from `github.com/powergiant/qmd-prover`. First read its `readme.md`
+> **"Install the proof-workbench skill from `github.com/912925635/qmd-prover_yang`. First read its `readme.md`
 > carefully. Then check that Node, Pandoc, and Quarto are set up, and set it up in this folder."**
 
-It downloads the project, installs the `qmd-prover` command, places the skill where it can read it,
+It downloads the project, installs the `proof-workbench` command (and `qmd-prover` alias), places the skill where it can read it,
 checks your tools, and sets up the folder. When it finishes, your folder contains a new **`AGENTS.md`**
 file — the rules the assistant follows in this project — a **`_quarto.yml`** file saying how the
 project is turned into a readable book, and, once it has checked the project the
 first time, a **`.qmd-prover/`** folder holding the settings and saved state. The worked example in
 [`examples/godel-completeness/`](examples/godel-completeness) has exactly these files, and the rest of
 this Quickstart follows that same example. (The exact recipe the assistant runs is in
-[For AI assistants: installing qmd-prover](#for-ai-assistants-installing-qmd-prover) below.)
+[For AI assistants: installing ProofWorkbench](#for-ai-assistants-installing-proofworkbench) below.)
 
 ### 3. Put your note in
 
@@ -148,7 +150,7 @@ next step. (If you would rather just say it out loud to the assistant, you can s
 
 Ask the assistant to turn the rough note into a proper, locked goal:
 
-> **"Read my note `completeness.md` and formulate the main theorem it describes as a qmd-prover
+> **"Read my note `completeness.md` and formulate the main theorem it describes as a ProofWorkbench
 > goal."**
 
 The assistant writes a new file — in the example, `completeness.qmd` — holding that theorem as a
@@ -203,38 +205,38 @@ in your browser, re-rendering as the proofs grow. Either way this needs Quarto i
 
 ## Advanced: install and run it yourself
 
-If you are comfortable with a terminal, you can install qmd-prover and run its commands directly,
+If you are comfortable with a terminal, you can install ProofWorkbench and run its commands directly,
 instead of asking the assistant to.
 
 ### Install by hand
 
 **What you need:** Node.js 20+ and Pandoc are required (Pandoc comes bundled inside Quarto, so Quarto
 alone covers it). Quarto itself is optional, needed only to render to HTML or PDF. An AI verifier —
-the `claude` or `codex` CLI, logged in — is optional; without it, proofs stay unverified.
+the `claude`, `codex`, or `agy` CLI, logged in — is optional; without it, proofs stay unverified.
 
-qmd-prover has two halves that install separately: the `qmd-prover` command (the engine, installed
-once on your `PATH`) and the skill (the documentation your assistant reads). Download the project and
-install both:
+ProofWorkbench has two halves that install separately: the `proof-workbench` command (`qmd-prover` is
+also installed as a compatibility alias) and the skill (the documentation your assistant reads).
+Download the project and install both:
 
 ```bash
-git clone https://github.com/powergiant/qmd-prover
-cd qmd-prover
+git clone https://github.com/912925635/qmd-prover_yang
+cd qmd-prover_yang
 npm install
 
-# 1. Install the engine once — puts the `qmd-prover` command on your PATH:
-npm install -g .                     # links this checkout onto your PATH — keep the folder
+# 1. Install the engine once — puts `proof-workbench` (and `qmd-prover` alias) on PATH:
+npm install -g .                         # links this checkout onto your PATH — keep the folder
 
 # 2. Place the skill so your assistant can read it:
-qmd-prover install --global          # every project → ~/.claude/skills/qmd-prover
-qmd-prover install --global --codex  # Codex          → ~/.codex/skills/qmd-prover
-qmd-prover install                   # just this project (run from inside it)
+proof-workbench install --global         # every project → ~/.claude/skills/proof-workbench
+proof-workbench install --global --codex # Codex          → ~/.codex/skills/proof-workbench
+proof-workbench install                  # just this project (run from inside it)
 ```
 
 The engine needs only Node and Pandoc; the skill is documentation, so the two are versioned and
-installed independently. Run `qmd-prover version` to confirm the engine is on your `PATH`.
+installed independently. Run `proof-workbench version` to confirm the engine is on your `PATH`.
 
 `npm install -g .` does not copy the project anywhere — npm links a local folder rather than copying
-it, so the `qmd-prover` command points back at this checkout. Keep the folder where it is; deleting
+it, so the `proof-workbench` command points back at this checkout. Keep the folder where it is; deleting
 or moving it breaks the command. (`npm link` does the same thing, so either is fine.) If you would
 rather have a standalone copy that no longer depends on the checkout, install the packed tarball
 instead — `npm install -g "$(npm pack)"`.
@@ -244,75 +246,75 @@ instead — `npm install -g "$(npm pack)"`.
 Run all of these from inside your project folder:
 
 ```bash
-qmd-prover doctor --print        # check your tools: Node, Pandoc, the verifier, Quarto
-qmd-prover init                  # set up the project (writes AGENTS.md)
-qmd-prover inspect project       # read every file, rebuild the graph, check everything
-qmd-prover inspect fact @ID      # check one result and what it depends on
-qmd-prover inspect path FILE     # check everything in one file or folder
-qmd-prover render                # build the navigation and dependency-graph picture
+proof-workbench doctor --print        # check your tools: Node, Pandoc, the verifier, Quarto
+proof-workbench init                  # set up the project (writes AGENTS.md)
+proof-workbench inspect project       # read every file, rebuild the graph, check everything
+proof-workbench inspect fact @ID      # check one result and what it depends on
+proof-workbench inspect path FILE     # check everything in one file or folder
+proof-workbench render                # build the navigation and dependency-graph picture
 ```
 
 `inspect` is the one you use most: it reads your `.qmd` files, rebuilds the dependency graph, and
 reports what is verified, open, or blocked. Use the narrowest one that fits — a single fact, one
 file, or the whole project. The complete list is in the
-[command reference](skills/qmd-prover/references/cli.md).
+[command reference](skills/proof-workbench/references/cli.md).
 
 ### Turn on the independent verifier
 
 Settings live in `.qmd-prover/config.yml`, created with safe defaults the first time you run
-`qmd-prover inspect project`. By default there is no AI verifier, so proofs pass the mechanical checks
+`proof-workbench inspect project`. By default there is no AI verifier, so proofs pass the mechanical checks
 but stay *unverified*. To have each proof independently reviewed, set which command-line tool you have
 logged in:
 
 ```yaml
 verification:
-  backend: codex   # or: claude   (none = mechanical checks only)
+  backend: codex   # or: claude | agy   (none = mechanical checks only)
   effort: high     # low | medium | high | xhigh | max
 ```
 
 Every review calls a real AI model, and a higher `effort` uses more time and tokens. If Pandoc or
 Quarto is not found on your `PATH`, record its exact location under `tools:` in the same file. Every
-setting is explained in the [settings reference](skills/qmd-prover/references/config.md).
+setting is explained in the [settings reference](skills/proof-workbench/references/config.md).
 
 ---
 
-## For AI assistants: installing qmd-prover
+## For AI assistants: installing ProofWorkbench
 
 
-> **If you are an AI assistant asked to install qmd-prover from GitHub, follow these steps.** Do not
+> **If you are an AI assistant asked to install ProofWorkbench (`proof-workbench`, compatible with `qmd-prover`) from GitHub, follow these steps.** Do not
 > skip the environment checks, and never use a mutation flag or change project policy without explicit
 > user approval.
 
-**1. Get the source.** Clone or download `https://github.com/powergiant/qmd-prover`. It has two
-halves: the `qmd-prover` command (the engine) and the `skills/qmd-prover/` documentation folder.
+**1. Get the source.** Clone or download `https://github.com/912925635/qmd-prover_yang`. It has two
+halves: the `proof-workbench` command (the engine) and the `skills/proof-workbench/` documentation folder.
 
 **2. Install the engine once, on the host's `PATH`.** First check whether it is already there: run
-`qmd-prover version`. If it prints version numbers, the engine is installed — skip to step 3.
+`proof-workbench version`. If it prints version numbers, the engine is installed — skip to step 3.
 Otherwise confirm Node 20+ and install it:
 
 ```bash
-qmd-prover version    # already prints versions? the engine is installed — skip to step 3
-git clone https://github.com/powergiant/qmd-prover
-cd qmd-prover
-node --version        # must be >= 20
+proof-workbench version    # already prints versions? the engine is installed — skip to step 3
+git clone https://github.com/912925635/qmd-prover_yang
+cd qmd-prover_yang
+node --version             # must be >= 20
 npm install
-npm install -g .      # links this checkout onto PATH as the `qmd-prover` command; do not delete it after
-qmd-prover version    # confirm it is now on PATH; prints tool/schema/protocol/contract versions
+npm install -g .           # links this checkout onto PATH as `proof-workbench` (plus `qmd-prover` alias); do not delete it after
+proof-workbench version    # confirm it is now on PATH; prints tool/schema/protocol/contract versions
 ```
 
 **3. Install the skill (documentation).** Prefer the per-project (local) install: a bare
-`qmd-prover install` places the skill under `./.claude/skills/qmd-prover`, so its version stays matched
+`proof-workbench install` places the skill under `./.claude/skills/proof-workbench`, so its version stays matched
 to this project. Use `--global` only when the user wants one shared copy across every project. Add
 `--codex` for Codex.
 
 ```bash
-qmd-prover install            # recommended: this project → ./.claude/skills/qmd-prover
-qmd-prover install --global   # every project → ~/.claude/skills/qmd-prover
+proof-workbench install            # recommended: this project → ./.claude/skills/proof-workbench
+proof-workbench install --global   # every project → ~/.claude/skills/proof-workbench
 ```
 
-The skill carries no executable; it relies on the `qmd-prover` command from step 2 being on `PATH`.
-To drive qmd-prover **in this same session**, read the installed `SKILL.md` (its path is printed in
-the install output, e.g. `~/.claude/skills/qmd-prover/SKILL.md`) and follow it directly — the host
+The skill carries no executable; it relies on the `proof-workbench` command from step 2 being on `PATH`.
+To drive ProofWorkbench **in this same session**, read the installed `SKILL.md` (its path is printed in
+the install output, e.g. `~/.claude/skills/proof-workbench/SKILL.md`) and follow it directly — the host
 does not auto-register a skill added mid-session. For the host to discover it on its own, tell the
 user to start a new session when convenient; until then the read-the-file path works fully.
 
@@ -320,7 +322,7 @@ user to start a new session when convenient; until then the read-the-file path w
 Pandoc, the optional verifier, and Quarto, plus the exact path it resolved for each:
 
 ```bash
-qmd-prover doctor --print
+proof-workbench doctor --print
 ```
 
 - **Pandoc is required.** If `doctor` reports it unavailable, locate or install it. It ships inside
@@ -328,12 +330,12 @@ qmd-prover doctor --print
   on Apple-Silicon macOS: `/Applications/quarto/bin/tools/aarch64/pandoc`.
 - **Quarto** is only needed for final rendering; leave it unset otherwise.
 - Record any path the tool cannot find on `PATH` in the project config (step 6), or via the
-  `QMD_PROVER_PANDOC` / `QMD_PROVER_QUARTO` environment variables, which take precedence.
+  `PROOF_WORKBENCH_PANDOC` / `PROOF_WORKBENCH_QUARTO` (or legacy `QMD_PROVER_*`) environment variables, which take precedence.
 
 **5. Run `init`** from the project root and read the returned inventory:
 
 ```bash
-qmd-prover init
+proof-workbench init
 ```
 
 If the status is `intent-required` (an existing `AGENTS.md`, QMD files, or `.qmd-prover` state),
@@ -346,7 +348,7 @@ creates no theorem.
 `.qmd-prover/config.yml` (with `backend: none` defaults) and a `.gitignore`:
 
 ```bash
-qmd-prover inspect project
+proof-workbench inspect project
 ```
 
 Set `tools.pandoc` / `tools.quarto` to the absolute paths from step 4 if either was not on `PATH`,
@@ -357,12 +359,12 @@ tools:
   pandoc: /Applications/quarto/bin/tools/aarch64/pandoc
   quarto: ""
 verification:
-  backend: none        # none | claude | codex | command
-  model: ""            # "" lets the CLI use its own default model
+  backend: none        # none | claude | codex | agy | command
+  model: ""            # "" lets the CLI use its own default model (agy requires an explicit model)
   effort: high
 ```
 
-Every setting is documented in [the configuration reference](skills/qmd-prover/references/config.md).
+Every setting is documented in [the configuration reference](skills/proof-workbench/references/config.md).
 
 **7. Re-run `doctor`** until each required tool reads `available`. The verifier must show `available`
 before you rely on any global verification result. Never declare your own work verified — only a
@@ -372,47 +374,47 @@ configured, available verifier produces verification state.
 
 ## References
 
-- [Command reference](skills/qmd-prover/references/cli.md) — every command, filter, exit code,
+- [Command reference](skills/proof-workbench/references/cli.md) — every command, filter, exit code,
   diagnostic code, and the verifier protocol.
-- [Settings reference](skills/qmd-prover/references/config.md) — every `.qmd-prover/config.yml`
+- [Settings reference](skills/proof-workbench/references/config.md) — every `.qmd-prover/config.yml`
   setting, environment variable, and file under `.qmd-prover/`.
-- [Status reference](skills/qmd-prover/references/status.md) — what each state of a result means and
+- [Status reference](skills/proof-workbench/references/status.md) — what each state of a result means and
   what to do about it.
-- [Project contract](skills/qmd-prover/references/AGENTS.md) — the rules the assistant follows inside
+- [Project contract](skills/proof-workbench/references/AGENTS.md) — the rules the assistant follows inside
   a project (declarations, proofs, imports/exports, verification discipline).
 - [Design docs](docs/designs/design.md) — architecture and internals for maintainers.
 
 ## Project layout
 
 ```text
-skills/qmd-prover/       the add-on
+skills/proof-workbench/  the add-on
   SKILL.md, references/  the skill: instructions the assistant reads (installed as docs)
-  src/, scripts/         the engine: TypeScript source and its compiled `qmd-prover` command
+  src/, scripts/         the engine: TypeScript source and its compiled `proof-workbench` command
 tests/                   compiler, verification, concurrency, and rendering tests
 tooling/                 development and installation tools
 docs/designs/            maintainer design and architecture docs
 examples/                a worked example project
 ```
 
-The `bin` in `package.json` maps the `qmd-prover` command to `skills/qmd-prover/scripts/qmd-prover.js`,
-so `npm install -g .` (or `npm link`, which is equivalent here) puts it on the `PATH`.
+The `bin` in `package.json` maps both `proof-workbench` and the compatibility alias `qmd-prover` to
+`skills/proof-workbench/scripts/proof-workbench.js`, so `npm install -g .` (or `npm link`, which is equivalent here) puts them on the `PATH`.
 
 ## Proof review workbench
 
-The workbench records Codex session IDs and execution events alongside verification
+The workbench records Codex/AGY session IDs and execution events alongside verification
 records. It can bind TeX labels or byte spans to QMD facts, detect source drift, and retain
 separate human or explicitly requested AI alignment evidence. It also provides frozen
 verification plans, a local 1–3 worker queue, retained attempt history, task control and
 read-only usage reports. Session metadata does not change mathematical cache keys;
 manuscript alignment does not grant mathematical verdicts.
-See the [workbench command guide](skills/qmd-prover/references/workbench.md).
+See the [workbench command guide](skills/proof-workbench/references/workbench.md).
 
 ```powershell
-qmd-prover workbench sessions list
-qmd-prover workbench sources status
-qmd-prover workbench jobs plan project --save review-plan.json
-qmd-prover workbench jobs run review-plan.json --jobs 2
-qmd-prover workbench render
+proof-workbench workbench sessions list
+proof-workbench workbench sources status
+proof-workbench workbench jobs plan project --save review-plan.json
+proof-workbench workbench jobs run review-plan.json --jobs 2
+proof-workbench workbench render
 ```
 
 ## Development
@@ -430,7 +432,7 @@ Linux builds do not need this helper or a C# compiler. The Windows launcher uses
 native argv and a kill-on-close Job Object without changing PowerShell execution
 policy. Paths and Node-based test adapters support both Windows and POSIX hosts.
 
-`npm install -g .` (or `npm link`) installs the `qmd-prover` engine on the `PATH`; `qmd-prover
+`npm install -g .` (or `npm link`) installs the `proof-workbench` engine (and `qmd-prover` alias) on the `PATH`; `proof-workbench
 install [--global] [--codex]` then copies the docs-only skill into the assistant's skills directory.
 From a checkout without installing the engine, `tsx tooling/install-skill.ts [--local|--global]
 [--codex] [--dir <project>]` does the same copy. The source checkout stays the source of truth.

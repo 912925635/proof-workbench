@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { sha256 } from '../../skills/qmd-prover/src/core/infrastructure/files.js';
+import { sha256 } from '../../skills/proof-workbench/src/core/infrastructure/files.js';
 import { readRecordedPacket } from './packet.js';
 import { readDecomposition } from './decomposition.js';
 import { readFidelity } from './faithfulness.js';

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { sha256, stableJson } from '../../skills/qmd-prover/src/core/infrastructure/files.js';
+import { sha256, stableJson } from '../../skills/proof-workbench/src/core/infrastructure/files.js';
 import { object } from './packet.js';
 import { executeRole } from './process.js';
 import type { CallTrace, ReviewPolicy, ReviewRequest } from './types.js';

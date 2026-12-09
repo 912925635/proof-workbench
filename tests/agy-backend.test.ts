@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { doctorProject } from '../skills/qmd-prover/src/commands/doctor/index.js';
-import { listAttempts, readAttempt } from '../skills/qmd-prover/src/core/workbench/attempts.js';
-import { showSession, resumeSession, renderWorkbench } from '../skills/qmd-prover/src/commands/workbench/index.js';
+import { doctorProject } from '../skills/proof-workbench/src/commands/doctor/index.js';
+import { listAttempts, readAttempt } from '../skills/proof-workbench/src/core/workbench/attempts.js';
+import { showSession, resumeSession, renderWorkbench } from '../skills/proof-workbench/src/commands/workbench/index.js';
 import { options, result } from './support.js';
 import { fakeCodex } from './workbench-support.js';
 
-const cli = fileURLToPath(new URL('../skills/qmd-prover/scripts/qmd-prover.js', import.meta.url));
-const { inspectProject } = await import(new URL('../skills/qmd-prover/scripts/commands/inspect/index.js', import.meta.url).href) as typeof import('../skills/qmd-prover/src/commands/inspect/index.js');
+const cli = fileURLToPath(new URL('../skills/proof-workbench/scripts/proof-workbench.js', import.meta.url));
+const { inspectProject } = await import(new URL('../skills/proof-workbench/scripts/commands/inspect/index.js', import.meta.url).href) as typeof import('../skills/proof-workbench/src/commands/inspect/index.js');
 
 async function fakeAgyCli(root: string, mode: 'ok' | 'reject' | 'quota' | 'unauth' = 'ok'): Promise<string> {
   const file = path.join(root, 'mock-agy.mjs');
@@ -219,7 +219,9 @@ test('AGY backend integrates with CLI workbench jobs plan/run/history/costs usin
   );
   const pandocCmd = existsSync('/usr/bin/pandoc') ? '/usr/bin/pandoc' : options.pandoc;
   const runCli = (args: string[]) => new Promise<{ code: number; value: Record<string, any> }>((resolve, reject) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, QMD_PROVER_PANDOC: pandocCmd };
+    const env: NodeJS.ProcessEnv = { ...process.env, PROOF_WORKBENCH_PANDOC: pandocCmd };
+    delete env.PROOF_WORKBENCH_VERIFIER;
+    delete env.QMD_PROVER_PANDOC;
     delete env.QMD_PROVER_VERIFIER;
     execFile(process.execPath, [cli, ...args], { cwd: root, env }, (error, stdout) => {
       try { resolve({ code: error ? Number(error.code) : 0, value: JSON.parse(stdout) }); } catch (e) { reject(e); }

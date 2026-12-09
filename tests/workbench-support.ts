@@ -9,13 +9,19 @@ export const alignment = { statement_alignment: 'consistent', proof_coverage: 'c
 
 export async function workbenchProject(t: test.TestContext) {
   const root = await project();
-  const previous = { home: process.env.CODEX_HOME, verifier: process.env.QMD_PROVER_VERIFIER };
+  const previous = {
+    home: process.env.CODEX_HOME,
+    pwVerifier: process.env.PROOF_WORKBENCH_VERIFIER,
+    verifier: process.env.QMD_PROVER_VERIFIER
+  };
   const home = path.join(root, 'synthetic-codex-home');
   await mkdir(home);
   process.env.CODEX_HOME = home;
+  delete process.env.PROOF_WORKBENCH_VERIFIER;
   delete process.env.QMD_PROVER_VERIFIER;
   t.after(() => {
     if (previous.home === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous.home;
+    if (previous.pwVerifier === undefined) delete process.env.PROOF_WORKBENCH_VERIFIER; else process.env.PROOF_WORKBENCH_VERIFIER = previous.pwVerifier;
     if (previous.verifier === undefined) delete process.env.QMD_PROVER_VERIFIER; else process.env.QMD_PROVER_VERIFIER = previous.verifier;
   });
   await writeFile(path.join(root, 'work.qmd'), result('lem-trace', 'A test claim.', { proofText: 'A test argument.' }));

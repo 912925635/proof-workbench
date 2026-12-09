@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { codexStateRemediation, extractVerdict, findVerdict, repairJsonEscapes } from '../skills/qmd-prover/src/verifiers/lib.js';
+import { codexStateRemediation, extractVerdict, findVerdict, repairJsonEscapes } from '../skills/proof-workbench/src/verifiers/lib.js';
 import { must } from './support.js';
 
 test('findVerdict repairs TeX escapes that are invalid JSON and recovers the verdict', () => {

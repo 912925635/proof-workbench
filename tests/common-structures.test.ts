@@ -3,15 +3,15 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { divContent, inlineText, readAst } from '../skills/qmd-prover/src/core/semantic/pandoc.js';
-import type { PandocNode } from '../skills/qmd-prover/src/core/semantic/pandoc.js';
+import { divContent, inlineText, readAst } from '../skills/proof-workbench/src/core/semantic/pandoc.js';
+import type { PandocNode } from '../skills/proof-workbench/src/core/semantic/pandoc.js';
 import {
   asErrorLike, STATUS_VALUES, errorMessage, hasErrorCode, indexBy,
   KIND_BY_PREFIX, pushToMap, SEMANTIC_ID_PATTERN, uniqueSorted
-} from '../skills/qmd-prover/src/core/shared/core.js';
-import { stableJson } from '../skills/qmd-prover/src/core/infrastructure/files.js';
-import { factIntent, preVerificationStatus } from '../skills/qmd-prover/src/core/semantic/compiler.js';
-import type { SemanticResult } from '../skills/qmd-prover/src/core/semantic/model.js';
+} from '../skills/proof-workbench/src/core/shared/core.js';
+import { stableJson } from '../skills/proof-workbench/src/core/infrastructure/files.js';
+import { factIntent, preVerificationStatus } from '../skills/proof-workbench/src/core/semantic/compiler.js';
+import type { SemanticResult } from '../skills/proof-workbench/src/core/semantic/model.js';
 
 test('shared semantic constants keep IDs, result kinds, and status vocabulary aligned', () => {
   assert.deepEqual(STATUS_VALUES, ['verified', 'disproved', 'rejected']);

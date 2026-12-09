@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { readJson, stableJson } from '../skills/qmd-prover/src/core/infrastructure/files.js';
-import { inspectFact, inspectPath, inspectProject } from '../skills/qmd-prover/src/commands/inspect/index.js';
-import { analyzeDependencies } from '../skills/qmd-prover/src/commands/dependency/index.js';
-import { printReport } from '../skills/qmd-prover/src/cli/output/report.js';
-import { compileProject, theoremBundle } from '../skills/qmd-prover/src/core/semantic/compiler.js';
+import { readJson, stableJson } from '../skills/proof-workbench/src/core/infrastructure/files.js';
+import { inspectFact, inspectPath, inspectProject } from '../skills/proof-workbench/src/commands/inspect/index.js';
+import { analyzeDependencies } from '../skills/proof-workbench/src/commands/dependency/index.js';
+import { printReport } from '../skills/proof-workbench/src/cli/output/report.js';
+import { compileProject, theoremBundle } from '../skills/proof-workbench/src/core/semantic/compiler.js';
 import { document, must, options, project, result, proof } from './support.js';
 
 test('compiler reads metadata imports, linked proofs, and deterministic semantic indexes', async () => {

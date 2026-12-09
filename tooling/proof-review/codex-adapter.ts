@@ -1,6 +1,6 @@
 /** Optional Codex CLI transport. Uses the same exec flags as the shipped verifier. */
 import { spawn } from 'node:child_process';
-import { executableInvocation } from '../../skills/qmd-prover/src/core/infrastructure/executables.js';
+import { executableInvocation } from '../../skills/proof-workbench/src/core/infrastructure/executables.js';
 import { object, text } from './packet.js';
 
 async function main(): Promise<void> {

@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { sha256, stableJson } from '../../skills/qmd-prover/src/core/infrastructure/files.js';
+import { sha256, stableJson } from '../../skills/proof-workbench/src/core/infrastructure/files.js';
 import type { ProofReviewReport } from './types.js';
 
 export function markdownReport(report: ProofReviewReport): string {

@@ -3,9 +3,9 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
-import { initializeProject } from '../skills/qmd-prover/src/commands/init/index.js';
-import { readExternalPolicy } from '../skills/qmd-prover/src/core/infrastructure/external.js';
-import { DEPENDENCY_OPERATIONS } from '../skills/qmd-prover/src/cli/parse.js';
+import { initializeProject } from '../skills/proof-workbench/src/commands/init/index.js';
+import { readExternalPolicy } from '../skills/proof-workbench/src/core/infrastructure/external.js';
+import { DEPENDENCY_OPERATIONS } from '../skills/proof-workbench/src/cli/parse.js';
 import { bareProject, fakePandoc, here, must, proof, result, verifier } from './support.js';
 
 interface CliError extends Error { code?: string | number | null }
@@ -18,7 +18,7 @@ interface CliJsonResult {
 }
 
 test('project initialization inventories external policy, adopts, preserves, appends, and synchronizes safely', async () => {
-  const canonicalSource = await readFile(path.join(here, '..', 'skills', 'qmd-prover', 'references', 'AGENTS.md'), 'utf8');
+  const canonicalSource = await readFile(path.join(here, '..', 'skills', 'proof-workbench', 'references', 'AGENTS.md'), 'utf8');
   const canonicalBlock = must(canonicalSource.match(/<!-- qmd-prover-contract:start version=28 -->[\s\S]*?<!-- qmd-prover-contract:end -->/))[0];
 
   const fresh = await bareProject();
@@ -133,7 +133,7 @@ test('project initialization inventories external policy, adopts, preserves, app
 
 test('dispatcher preserves JSON commands over the unified project', async () => {
   const root = await bareProject();
-  const cli = path.join(here, '..', 'skills', 'qmd-prover', 'scripts', 'qmd-prover.js');
+  const cli = path.join(here, '..', 'skills', 'proof-workbench', 'scripts', 'proof-workbench.js');
   const initialized = await new Promise<{ status: string; contract_version: number; workspace_root?: string }>((resolve, reject) => execFile(process.execPath, [cli, 'init'], {
     cwd: root
   }, (error, stdout, stderr) => error ? reject(error) : resolve(JSON.parse(stdout))));
@@ -210,7 +210,7 @@ test('dispatcher preserves JSON commands over the unified project', async () => 
 });
 
 test('dispatcher provides help for every command group and leaf', async () => {
-  const cli = path.join(here, '..', 'skills', 'qmd-prover', 'scripts', 'qmd-prover.js');
+  const cli = path.join(here, '..', 'skills', 'proof-workbench', 'scripts', 'proof-workbench.js');
   const run = (args: string[]) => new Promise<CliProcessResult>((resolve) => execFile(process.execPath, [cli, ...args], (error, stdout, stderr) => resolve({ error, stdout, stderr })));
   // Derive every `dependency …` command path from the parser's operation table so
   // a new operation cannot be added without a matching help node; each multi-word
@@ -231,7 +231,7 @@ test('dispatcher provides help for every command group and leaf', async () => {
   const rootHelp = await run(['help']);
   assert.equal(rootHelp.error, null);
   assert.match(rootHelp.stdout, /^Usage:\n/);
-  assert.match(rootHelp.stdout, /Commands:\n  doctor[\s\S]*  init\n    Initialize or safely adopt a qmd-prover project\.\n  inspect\n    Analyze and verify facts[\s\S]*\n  dependency\n    Query the dependency graph/);
+  assert.match(rootHelp.stdout, /Commands:\n  doctor[\s\S]*  init\n    Initialize or safely adopt a ProofWorkbench project\.\n  inspect\n    Analyze and verify facts[\s\S]*\n  dependency\n    Query the dependency graph/);
   // Every leaf command (one with no further sub-command) documents a purpose under Description;
   // every group instead lists its sub-commands under Commands.
   const leaves = commands.filter((item) => !commands.some((candidate) => candidate.startsWith(`${item} `)));
@@ -239,7 +239,7 @@ test('dispatcher provides help for every command group and leaf', async () => {
     const result = await run([...command.split(' '), 'help']);
     assert.equal(result.error, null, `${command} help failed: ${result.stderr}`);
     assert.match(result.stdout, /^Usage:\n/);
-    assert.match(result.stdout, new RegExp(`qmd-prover ${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.match(result.stdout, new RegExp(`proof-workbench ${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     if (leaves.includes(command)) assert.match(result.stdout, /\nDescription:\n/, `${command} help needs a purpose`);
     else assert.match(result.stdout, /\nCommands:\n/, `${command} group help needs a command list`);
   }
@@ -247,7 +247,7 @@ test('dispatcher provides help for every command group and leaf', async () => {
   assert.match(inspectHelp.stdout, /Commands:[\s\S]*  project[\s\S]*  fact[\s\S]*  path/);
   assert.doesNotMatch(inspectHelp.stdout, /workspace/);
   const initHelp = await run(['init', '--help']);
-  assert.match(initHelp.stdout, /Description:\n  Initialize the qmd-prover project contract/);
+  assert.match(initHelp.stdout, /Description:\n  Initialize the ProofWorkbench project contract/);
   assert.match(initHelp.stdout, /Arguments:\n  This command accepts no positional arguments\./);
   assert.match(initHelp.stdout, /Options:[\s\S]*--adopt-existing[\s\S]*--append-contract[\s\S]*--sync-contract/);
   assert.match(initHelp.stdout, /Notes:[\s\S]*Use at most one mutation option/);
@@ -279,13 +279,13 @@ test('dispatcher provides help for every command group and leaf', async () => {
   assert.equal(must(removedTheorem.error).code, 1);
   assert.match(removedTheorem.stderr, /inspect requires project, fact, or path/);
 
-  const skillRoot = path.join(here, '..', 'skills', 'qmd-prover');
-  await assert.rejects(stat(path.join(skillRoot, 'src', 'qmd-prover.mts')), { code: 'ENOENT' });
-  await assert.rejects(stat(path.join(skillRoot, 'scripts', 'qmd-prover.mjs')), { code: 'ENOENT' });
+  const skillRoot = path.join(here, '..', 'skills', 'proof-workbench');
+  await assert.rejects(stat(path.join(skillRoot, 'src', 'proof-workbench.mts')), { code: 'ENOENT' });
+  await assert.rejects(stat(path.join(skillRoot, 'scripts', 'proof-workbench.mjs')), { code: 'ENOENT' });
 });
 
 test('skill requires a once-per-context versioned project contract preflight', async () => {
-  const skillRoot = path.join(here, '..', 'skills', 'qmd-prover');
+  const skillRoot = path.join(here, '..', 'skills', 'proof-workbench');
   const [skill, contract, examplePolicy, cliReference] = await Promise.all([
     readFile(path.join(skillRoot, 'SKILL.md'), 'utf8'),
     readFile(path.join(skillRoot, 'references', 'AGENTS.md'), 'utf8'),
@@ -344,7 +344,7 @@ test('skill requires a once-per-context versioned project contract preflight', a
   for (const status of ['abandoned', 'broken', 'open', 'rejected', 'unverified', 'blocked', 'verified', 'disproved']) {
     assert.match(contract, new RegExp(`\\\`${status}\\\``), `contract must name the ${status} status`);
   }
-  assert.match(contract, /```bash\r?\nqmd-prover init\r?\n```/);
+  assert.match(contract, /```bash\r?\nproof-workbench init\r?\n```/);
   assert.match(contract, /workspace\/` folder/);
   assert.match(contract, /never a semantic boundary/);
   assert.match(contract, /globally unique across the project/);
@@ -371,11 +371,11 @@ test('maintainer and agent documentation preserves the full design structure', a
     inspector: await readFile(path.join(root, 'docs', 'designs', 'design-inspector.md'), 'utf8'),
     proving: await readFile(path.join(root, 'docs', 'designs', 'design-proving.md'), 'utf8'),
     rendering: await readFile(path.join(root, 'docs', 'designs', 'design-rendering.md'), 'utf8'),
-    skill: await readFile(path.join(root, 'skills', 'qmd-prover', 'SKILL.md'), 'utf8'),
-    contract: await readFile(path.join(root, 'skills', 'qmd-prover', 'references', 'AGENTS.md'), 'utf8'),
-    cli: await readFile(path.join(root, 'skills', 'qmd-prover', 'references', 'cli.md'), 'utf8'),
-    config: await readFile(path.join(root, 'skills', 'qmd-prover', 'references', 'config.md'), 'utf8'),
-    status: await readFile(path.join(root, 'skills', 'qmd-prover', 'references', 'status.md'), 'utf8')
+    skill: await readFile(path.join(root, 'skills', 'proof-workbench', 'SKILL.md'), 'utf8'),
+    contract: await readFile(path.join(root, 'skills', 'proof-workbench', 'references', 'AGENTS.md'), 'utf8'),
+    cli: await readFile(path.join(root, 'skills', 'proof-workbench', 'references', 'cli.md'), 'utf8'),
+    config: await readFile(path.join(root, 'skills', 'proof-workbench', 'references', 'config.md'), 'utf8'),
+    status: await readFile(path.join(root, 'skills', 'proof-workbench', 'references', 'status.md'), 'utf8')
   };
 
   const outsideFences = (source: string): string => source
@@ -453,7 +453,7 @@ test('maintainer and agent documentation preserves the full design structure', a
   ]);
   requireHeadings(files.contract, [
     '## Contents', '## Project setup', '## External mathematical basis',
-    '## Verification settings', '## qmd-prover contract', '## Rendered document',
+    '## Verification settings', '## ProofWorkbench contract', '## Rendered document',
     '## Proof development in the project',
     '## Verification discipline', '## Agent workflow', '## Project-specific additions'
   ]);

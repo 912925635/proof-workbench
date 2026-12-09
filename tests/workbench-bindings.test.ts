@@ -5,14 +5,14 @@ import { mkdir, readFile, writeFile, appendFile, cp } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { bindSource, sourceStatus, reviewSource } from '../skills/qmd-prover/src/core/workbench/bindings.js';
-import { resolveSpan } from '../skills/qmd-prover/src/core/workbench/tex.js';
-import { inspectProject } from '../skills/qmd-prover/src/commands/inspect/index.js';
-import { renderWorkbench } from '../skills/qmd-prover/src/commands/workbench/index.js';
-import { readAttempt } from '../skills/qmd-prover/src/core/workbench/attempts.js';
+import { bindSource, sourceStatus, reviewSource } from '../skills/proof-workbench/src/core/workbench/bindings.js';
+import { resolveSpan } from '../skills/proof-workbench/src/core/workbench/tex.js';
+import { inspectProject } from '../skills/proof-workbench/src/commands/inspect/index.js';
+import { renderWorkbench } from '../skills/proof-workbench/src/commands/workbench/index.js';
+import { readAttempt } from '../skills/proof-workbench/src/core/workbench/attempts.js';
 import { options, result, verifier } from './support.js';
 import { workbenchProject, fakeCodex, alignment, sessionId } from './workbench-support.js';
-import type { JsonObject } from '../skills/qmd-prover/src/core/shared/types.js';
+import type { JsonObject } from '../skills/proof-workbench/src/core/shared/types.js';
 
 async function fixture(t: test.TestContext, extra = '') {
   const { root } = await workbenchProject(t);
@@ -515,7 +515,7 @@ test('multi-fact coverage_map, assumed footprints, inconclusive alignment, dispr
   // 3. CLI workbench sources status with real pandoc (when installed)
   {
     const f = await fixture(t);
-    const cli = fileURLToPath(new URL('../skills/qmd-prover/scripts/qmd-prover.js', import.meta.url));
+    const cli = fileURLToPath(new URL('../skills/proof-workbench/scripts/proof-workbench.js', import.meta.url));
     const pandocCmd = existsSync('/usr/bin/pandoc') ? '/usr/bin/pandoc' : options.pandoc;
     const binding = await bindSource(f.root, 'lem-trace', f.manifest, { pandoc: pandocCmd });
     await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, binding) }, { pandoc: pandocCmd });

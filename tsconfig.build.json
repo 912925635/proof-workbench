@@ -1,12 +1,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "rootDir": "skills/qmd-prover/src",
-    "outDir": "skills/qmd-prover/scripts",
+    "rootDir": "skills/proof-workbench/src",
+    "outDir": "skills/proof-workbench/scripts",
     "declaration": false,
     "sourceMap": false,
     "noEmit": false
   },
-  "include": ["skills/qmd-prover/src/**/*"],
-  "exclude": ["skills/qmd-prover/scripts"]
+  "include": ["skills/proof-workbench/src/**/*"],
+  "exclude": ["skills/proof-workbench/scripts"]
 }

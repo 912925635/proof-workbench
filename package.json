@@ -1,16 +1,17 @@
 {
-  "name": "qmd-prover",
+  "name": "proof-workbench",
   "version": "0.2.0-beta.2",
-  "description": "A Quarto-based agentic mathematical proof workflow",
+  "description": "ProofWorkbench — an AI-assisted Quarto mathematical research and proof review workbench",
   "type": "module",
   "bin": {
-    "qmd-prover": "skills/qmd-prover/scripts/qmd-prover.js"
+    "proof-workbench": "skills/proof-workbench/scripts/proof-workbench.js",
+    "qmd-prover": "skills/proof-workbench/scripts/proof-workbench.js"
   },
   "files": [
-    "skills/qmd-prover/scripts",
-    "skills/qmd-prover/references",
-    "skills/qmd-prover/agents",
-    "skills/qmd-prover/SKILL.md"
+    "skills/proof-workbench/scripts",
+    "skills/proof-workbench/references",
+    "skills/proof-workbench/agents",
+    "skills/proof-workbench/SKILL.md"
   ],
   "scripts": {
     "build": "tsc --project tsconfig.build.json && node --import tsx tooling/build-windows-supervisor.mjs",

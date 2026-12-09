@@ -5,16 +5,16 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { project, result, options, verifier } from './support.js';
-import { withCoordinator, assertCoordinator, coordinatorState, recoverCoordinator } from '../skills/qmd-prover/src/core/workbench/coordinator.js';
-import { workbenchRoot, beginAttempt, finishAttempt, readAttempt } from '../skills/qmd-prover/src/core/workbench/attempts.js';
-import { compareAttempts, costs, factHistory } from '../skills/qmd-prover/src/core/workbench/history.js';
-import { runManaged } from '../skills/qmd-prover/src/core/infrastructure/process.js';
-import { sha256 } from '../skills/qmd-prover/src/core/infrastructure/files.js';
-import { compileProject } from '../skills/qmd-prover/src/core/semantic/compiler.js';
-import { verificationContext } from '../skills/qmd-prover/src/core/verification/protocol.js';
-import { verifyFacts } from '../skills/qmd-prover/src/core/graph/verify.js';
-import { inspectProject } from '../skills/qmd-prover/src/commands/inspect/index.js';
-import { jobStatus, retryTask, planJobs, resumeJob } from '../skills/qmd-prover/src/core/workbench/jobs.js';
+import { withCoordinator, assertCoordinator, coordinatorState, recoverCoordinator } from '../skills/proof-workbench/src/core/workbench/coordinator.js';
+import { workbenchRoot, beginAttempt, finishAttempt, readAttempt } from '../skills/proof-workbench/src/core/workbench/attempts.js';
+import { compareAttempts, costs, factHistory } from '../skills/proof-workbench/src/core/workbench/history.js';
+import { runManaged } from '../skills/proof-workbench/src/core/infrastructure/process.js';
+import { sha256 } from '../skills/proof-workbench/src/core/infrastructure/files.js';
+import { compileProject } from '../skills/proof-workbench/src/core/semantic/compiler.js';
+import { verificationContext } from '../skills/proof-workbench/src/core/verification/protocol.js';
+import { verifyFacts } from '../skills/proof-workbench/src/core/graph/verify.js';
+import { inspectProject } from '../skills/proof-workbench/src/commands/inspect/index.js';
+import { jobStatus, retryTask, planJobs, resumeJob } from '../skills/proof-workbench/src/core/workbench/jobs.js';
 
 test('coordinator token replacement prevents an old owner from committing', async () => {
   const root = await project();
@@ -113,7 +113,7 @@ async function crashedSealedRun(twoFacts = false): Promise<{ root: string; oldId
   if (twoFacts) await writeFile(path.join(root, 'other.qmd'), result('lem-second', 'A second synthetic claim.', { proofText: 'A second synthetic argument.' }));
   await writeFile(path.join(root, '.qmd-prover', 'config.yml'), `verification:\n  backend: command\n  command: ${JSON.stringify([process.execPath, verifier])}\n`);
   await planJobs(root, twoFacts ? 'project' : 'fact', twoFacts ? undefined : 'lem-sealed', 'plan.json', options);
-  const cli = fileURLToPath(new URL('../skills/qmd-prover/scripts/qmd-prover.js', import.meta.url));
+  const cli = fileURLToPath(new URL('../skills/proof-workbench/scripts/proof-workbench.js', import.meta.url));
   const child = spawn(process.execPath, [cli, 'workbench', 'jobs', 'run', 'plan.json'], {
     cwd: root, env: { ...process.env, QMD_PROVER_PANDOC: options.pandoc, QMD_PROVER_TEST_CRASH_AFTER_SEAL: '1' }, stdio: 'ignore'
   });

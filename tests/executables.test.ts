@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
-import { doctorProject } from '../skills/qmd-prover/src/commands/doctor/index.js';
-import { executableAvailable, executableInvocation } from '../skills/qmd-prover/src/core/infrastructure/executables.js';
+import { doctorProject } from '../skills/proof-workbench/src/commands/doctor/index.js';
+import { executableAvailable, executableInvocation } from '../skills/proof-workbench/src/core/infrastructure/executables.js';
 
 async function fixture(t: test.TestContext) {
   const root = await mkdtemp(path.join(tmpdir(), 'qmd-executables-'));
-  const names = ['PATH', 'PATHEXT', 'QMD_PROVER_PANDOC', 'QMD_PROVER_VERIFIER'];
+  const names = ['PATH', 'PATHEXT', 'PROOF_WORKBENCH_PANDOC', 'PROOF_WORKBENCH_VERIFIER', 'QMD_PROVER_PANDOC', 'QMD_PROVER_VERIFIER'];
   const previous = names.map((name) => [name, process.env[name]] as const);
   t.after(async () => {
     for (const [name, value] of previous) {
@@ -20,6 +20,8 @@ async function fixture(t: test.TestContext) {
   });
   process.env.PATH = root;
   process.env.PATHEXT = '.COM;.EXE;.BAT;.CMD';
+  delete process.env.PROOF_WORKBENCH_PANDOC;
+  delete process.env.PROOF_WORKBENCH_VERIFIER;
   delete process.env.QMD_PROVER_PANDOC;
   delete process.env.QMD_PROVER_VERIFIER;
   return root;

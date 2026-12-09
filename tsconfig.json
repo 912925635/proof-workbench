@@ -14,7 +14,7 @@
     "skipLibCheck": true
   },
   "include": [
-    "skills/qmd-prover/src/**/*",
+    "skills/proof-workbench/src/**/*",
     "tests/**/*.ts",
     "tooling/**/*.ts"
   ]

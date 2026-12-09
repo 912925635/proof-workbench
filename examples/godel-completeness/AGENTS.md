@@ -7,7 +7,7 @@
 - [Project setup](#project-setup)
 - [External mathematical basis](#external-mathematical-basis)
 - [Verification settings](#verification-settings)
-- [qmd-prover contract](#qmd-prover-contract)
+- [ProofWorkbench contract](#proofworkbench-contract)
 - [Rendered document](#rendered-document)
 - [Proof development in the project](#proof-development-in-the-project)
 - [Verification discipline](#verification-discipline)
@@ -15,10 +15,10 @@
 
 ## Project setup
 
-The user normally adds the `qmd-prover` skill and asks the agent in natural language to initialize the current project. The engine is the `qmd-prover` command, installed once on the host's `PATH`; the skill supplies these instructions. Run it from the project root:
+The user normally adds the `proof-workbench` skill and asks the agent in natural language to initialize the current project. The engine is the `proof-workbench` command (with `qmd-prover` preserved as a compatibility alias), installed once on the host's `PATH`; the skill supplies these instructions. Run it from the project root:
 
 ```bash
-qmd-prover init
+proof-workbench init
 ```
 
 If the command is not found, the tool is not installed — install it as described in the skill's `SKILL.md` before continuing.
@@ -51,7 +51,7 @@ The external basis is the only channel for outside mathematical premises. It doe
 
 Who checks the mathematics, and how strictly, is set in `.qmd-prover/config.yml` under `verification`; the skill's configuration reference defines every key, its accepted values, and its cost. Read the current file before proof work, choose these settings deliberately with the user rather than accepting whatever was scaffolded, and say which backend and which strictness levels were in force whenever you report a result.
 
-Choose the backend from what the host actually has: `qmd-prover doctor` reports which CLI resolves and whether it is available. When both bundled adapters are usable, prefer the one that is *not* the agent developing the proofs, so the referee is a different system from the author.
+Choose the backend from what the host actually has: `proof-workbench doctor` reports which CLI resolves and whether it is available. When both bundled adapters are usable, prefer the one that is *not* the agent developing the proofs, so the referee is a different system from the author.
 
 Then raise strictness in stages as confidence grows, changing the settings only at a stage boundary:
 
@@ -61,7 +61,7 @@ Then raise strictness in stages as confidence grows, changing the settings only 
 
 Never quietly walk a level back down to make a rejection disappear. If a proof fails at `standard`, repair the proof; lowering strictness only hides the finding, and re-lowering re-verifies the whole project anyway. `rigor-disprove` matters only once the project actually argues that a statement is false.
 
-## qmd-prover contract
+## ProofWorkbench contract
 
 Every QMD file in the project is semantic mathematics compiled into one dependency graph; `.qmd-prover/` holds only derived tool state. Protected goal IDs begin `thm-main-`; every registered goal has exactly the classes `.theorem .goal`, a nonempty human-readable `name`, an ISO `date`, and a nonempty statement. Preserve its ID, `name`, classes, hypotheses, quantifiers, and statement body exactly. Edit pre-existing user files cautiously and only as the developing mathematics requires; never reformat prose that carries no semantic block.
 
@@ -137,7 +137,7 @@ Write inline mathematics as `$…$` and display mathematics as `$$…$$` with th
 
 `init` writes a `_quarto.yml` that renders the project as a Quarto book into `.qmd-prover/site/book`. Keep that layout: a book is the only Quarto layout in which result numbering runs across the whole project and an `@id` reference resolves to a declaration in another file. Rendered as separate documents instead, each file numbers its results from 1 and every cross-file reference renders as a question mark.
 
-That configuration belongs to the project and qmd-prover never rewrites it, so its chapter list is yours to maintain. Add every QMD file you create to `book.chapters` in reading order and remove the entry when you delete the file. The first chapter is the book landing page and must be `index.qmd`; create one when the project has none. A file missing from the list is still compiled, checked, and part of the dependency graph — it is simply absent from the rendered book, and every reference into it renders as a question mark.
+That configuration belongs to the project and ProofWorkbench never rewrites it, so its chapter list is yours to maintain. Add every QMD file you create to `book.chapters` in reading order and remove the entry when you delete the file. The first chapter is the book landing page and must be `index.qmd`; create one when the project has none. A file missing from the list is still compiled, checked, and part of the dependency graph — it is simply absent from the rendered book, and every reference into it renders as a question mark.
 
 ## Proof development in the project
 
@@ -154,9 +154,9 @@ Any file in any folder of the project is part of the same unified mathematics; f
 After each coherent batch of semantic-QMD changes, run the narrowest useful inspection:
 
 ```bash
-qmd-prover inspect fact @ID
-qmd-prover inspect path PATH
-qmd-prover inspect project
+proof-workbench inspect fact @ID
+proof-workbench inspect path PATH
+proof-workbench inspect project
 ```
 
 Fact and path inspection select the facts needed for the requested global result: the selected facts and their transitive local dependency closure. Every selected fact receives an independent local check when its exact target, proof, and direct dependency statements can be materialized. Reverse dependencies and unrelated facts are not checked. A full project inspection checks every fact.
@@ -192,7 +192,7 @@ Global composition is deterministic. Every fact holds exactly one of these, firs
 | `blocked` | this proof was accepted, or is `.assumed`, but some direct dependency is not globally verified | fix the upstream fact |
 | `verified` / `disproved` | the verdict is conclusive (or the fact is `.assumed`) and the whole direct dependency closure is globally verified | nothing |
 
-An `.assumed` fact composes exactly as a `verified` one: `blocked` while anything it cites is unproved, `verified` once the closure is clear. It is never sent to the verifier, so its `local` stays `not-run` with reason `assumed`. Every fact carries `global_verification.assumptions`, the sorted `.assumed` facts in its closure; a `verified` fact with a non-empty footprint is reported as `verified modulo N assumptions`, never as a bare `verified`. Run `qmd-prover dependency assumptions @ID` to list what a fact rests on, `--set assumed` to list the commitments themselves. A project may set `verification.assumptions: forbid` to make any assumption under a protected goal the `GOAL_ASSUMED` error.
+An `.assumed` fact composes exactly as a `verified` one: `blocked` while anything it cites is unproved, `verified` once the closure is clear. It is never sent to the verifier, so its `local` stays `not-run` with reason `assumed`. Every fact carries `global_verification.assumptions`, the sorted `.assumed` facts in its closure; a `verified` fact with a non-empty footprint is reported as `verified modulo N assumptions`, never as a bare `verified`. Run `proof-workbench dependency assumptions @ID` to list what a fact rests on, `--set assumed` to list the commitments themselves. A project may set `verification.assumptions: forbid` to make any assumption under a protected goal the `GOAL_ASSUMED` error.
 
 Rule order matters: an accepted refutation resting on an unproved lemma is `blocked`, not `disproved`, and citing an `abandoned` fact blocks the citer, because an abandoned proof is not a premise. Without a configured verifier, machine inspection still succeeds when its own inputs are valid, every local result is `not-run`, and every ready fact stays `unverified`. `ok` reports whether the requested inspection operation and configured verifier execution completed without machine or verifier-infrastructure errors; read `global_verification`, not `ok`, as the mathematical status.
 
@@ -205,7 +205,7 @@ Apply these rules:
 3. If a main goal appears false, preserve it, place a precise refutation in its proof overlay with `.disproof` on that `.proof` div, and run inspection. Report the refutation as globally established only when `global_verification.status` is `disproved`; a local disproof with blocked dependencies remains conditional. Change the protected statement only with explicit user approval.
 4. Keep prose mathematical and readable. Workflow state lives only in the `.disproof`/`.draft`/`.assumed`/`.abandon` div attributes, so keep verifier metadata, search notes, and confidence claims out of declaration and proof bodies.
 5. Before relying on a fact, inspect its global state. Use it as an established premise only when `global_verification.status` is `verified`. A local conditional pass is not enough, and a globally disproved fact is evidence about the false statement, not a usable dependency.
-6. Repair every mechanical diagnostic and every local verifier critical error or gap. An unconfigured verifier is a supported machine-only mode and leaves local/global verification incomplete. If the user requests AI verification and the verifier is missing, failing, or malformed, repair `verification.command` or `QMD_PROVER_VERIFIER`; do not loop and do not declare the result verified yourself.
+6. Repair every mechanical diagnostic and every local verifier critical error or gap. An unconfigured verifier is a supported machine-only mode and leaves local/global verification incomplete. If the user requests AI verification and the verifier is missing, failing, or malformed, repair `verification.command` or `PROOF_WORKBENCH_VERIFIER` / `QMD_PROVER_VERIFIER`; do not loop and do not declare the result verified yourself.
 
 `inspect project` compiles every project QMD file into one graph, runs machine analysis and optional local conditional verification for every fact, and returns a lean summary view: a summary, the goals, one compact status row per fact, finding counts, and verification totals. Pass `--graph` for the full dependency graph, which is also written to `.qmd-prover/graph.json`. One malformed file does not suppress results elsewhere. Operational success does not imply that every goal is globally verified; inspect each goal's global field and blockers.
 
@@ -217,7 +217,7 @@ Dependency commands use the published project graph. If an explicit semantic ID 
 
 ## Agent workflow
 
-Load the `qmd-prover` skill and let the user work in natural language. qmd-prover does not prescribe a fixed proof strategy: the user may supply one theorem, a family of goals, an existing development, or an idea from which the agent formulates precise definitions and results. Choose the order and granularity of the mathematics from the developing argument.
+Load the `proof-workbench` skill and let the user work in natural language. ProofWorkbench does not prescribe a fixed proof strategy: the user may supply one theorem, a family of goals, an existing development, or an idea from which the agent formulates precise definitions and results. Choose the order and granularity of the mathematics from the developing argument.
 
 Inspection is your debugger: after each coherent unit of work, run the narrowest useful inspection and repair what it flags before building further on it, rather than writing an entire development and checking only at the end. A coherent unit may be a single step or a large batch of new material — size it to the argument, not to an arbitrary small increment. The independent verifier is a referee that reviews the exact proof or refutation you submit, resolving each cited `@id` against the statement it names; treat its verdicts as informal AI review over the citation-derived dependency graph, never as formal proof.
 

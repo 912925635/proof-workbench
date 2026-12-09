@@ -3,9 +3,9 @@ import { execFile } from 'node:child_process';
 import { chmod, cp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { readJson } from '../skills/qmd-prover/src/core/infrastructure/files.js';
-import { inspectFact, inspectProject } from '../skills/qmd-prover/src/commands/inspect/index.js';
-import type { GraphEdge } from '../skills/qmd-prover/src/core/semantic/dependency-graph.js';
+import { readJson } from '../skills/proof-workbench/src/core/infrastructure/files.js';
+import { inspectFact, inspectProject } from '../skills/proof-workbench/src/commands/inspect/index.js';
+import type { GraphEdge } from '../skills/proof-workbench/src/core/semantic/dependency-graph.js';
 import { bareProject, fakePandoc, here, must, verifier } from './support.js';
 
 const fixture = path.join(here, 'fixtures', 'large-project');
@@ -46,7 +46,7 @@ async function verifierCalls(file: string): Promise<string[]> {
 }
 
 async function runProjectCli(root: string): Promise<ProjectCliResult> {
-  const cli = path.join(here, '..', 'skills', 'qmd-prover', 'scripts', 'qmd-prover.js');
+  const cli = path.join(here, '..', 'skills', 'proof-workbench', 'scripts', 'proof-workbench.js');
   // --graph keeps the full dependency graph inline so this test can assert on graph.edges;
   // the default JSON is lean (compact facts, no embedded graph).
   return new Promise((resolve, reject) => execFile(process.execPath, [cli, 'inspect', 'project', '--graph'], {
