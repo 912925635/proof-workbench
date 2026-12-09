@@ -101,7 +101,13 @@ qmd-prover workbench sources review BINDING_ID --evidence alignment.json
 This is a user-supplied attestation, not a formal proof. Statement status accepts
 consistent/mismatch/inconclusive; coverage accepts complete/partial/mismatch/inconclusive.
 Partial coverage never becomes aligned. Receipt hashes and frozen inputs are retained.
-An assertion of complete alignment cannot simultaneously retain unresolved issues.
+An assertion of complete alignment cannot simultaneously retain unresolved issues,
+blocking structured findings, silent repairs, or unmarked additions.
+
+Optional structured attribution fields may accompany `issues`:
+- `findings`: array of `{ kind, attribution, blocking, summary, source_ref?, qmd_ref? }` where `kind` is one of `conversion_error`, `silent_repair`, `omission`, `added_assumption`, `added_derivation`, `quantifier_or_condition_drift`, `equivalence_normalization`, or `other`, and `attribution` is `conversion`, `manuscript`, or `addition`.
+- `conversion_error`, `silent_repair`, `omission`, `added_assumption`, and `quantifier_or_condition_drift` must set `blocking: true` and force `mismatch`. `equivalence_normalization` must set `blocking: false`.
+- `silent_repair_detected: true` or `unmarked_additions: true` forces `mismatch` and cannot coexist with `consistent` + `complete`.
 
 An explicit AI alignment audit is separate from mathematical verification:
 
@@ -115,17 +121,36 @@ never grants mathematical verified/rejected status. Failure or source drift cann
 aligned. Automated tests use fake CLIs, not live-model accuracy measurements.
 
 After source edits, get the new hash and provide new evidence or explicitly run another
-audit. Successful review updates the baseline and retains previous receipts. Changing only
-the mathematical model or effort does not change the alignment hash.
+audit. Successful review updates the baseline and retains previous receipts. Non-semantic
+QMD edits outside compiled fact ASTs (and unrelated QMD facts outside the bound closure),
+display `status` attributes, or changing only the mathematical model/effort do not change
+`alignment_input_hash`, whereas TeX source/context file changes (including raw-byte edits)
+invalidate the baseline as `stale`.
 
 | Binding state | Meaning |
 | --- | --- |
 | unbound | No matching binding exists |
 | needs-review | Resolved input lacks complete applicable evidence |
 | aligned | Current input has consistent statement and complete coverage evidence |
-| mismatch | Applicable evidence reports mismatch or partial coverage |
+| mismatch | Applicable evidence reports mismatch, partial coverage, silent repair, or blocking finding |
 | stale | Source or QMD input changed after the stored baseline |
 | unavailable | Required source, context or evidence cannot be validated |
+
+`sources status` also derives a read-only `manuscript_review` summary combining the bound
+source alignment with the current published mathematical snapshot (without running any
+verifier or altering proof exploration mode). Diagnostic QMD verdicts belong only to the
+QMD text unless `applies_to_manuscript` is `true`:
+
+| `manuscript_review.status` | `applies_to_manuscript` | Meaning |
+| --- | --- | --- |
+| `verified-against-source` | `true` | Aligned without unapproved additions and current snapshot closure is `verified`. |
+| `verified-with-additions` | `false` | Aligned and QMD is `verified`, but explicit auxiliary `added_derivation` findings require author confirmation. |
+| `manuscript-math-rejected` | `true` | Source-faithful QMD representation was `rejected` or `disproved` (`attribution: manuscript`). |
+| `manuscript-math-pending` | `false` | Aligned, but the published mathematical snapshot is absent, stale relative to QMD, or pending (`open`/`unverified`/`blocked`). |
+| `blocked-by-silent-repair` | `false` | Alignment reported silent repair of a TeX gap (`attribution: silent-repair`); QMD acceptance does not establish the manuscript. |
+| `blocked-by-conversion-mismatch` | `false` | Conversion error, drift, omission, or unmarked assumption (`attribution: conversion`). |
+| `blocked-by-alignment` | `false` | Binding is `needs-review` or `unavailable`. |
+| `stale` | `false` | Bound TeX or QMD changed since the baseline. |
 
 Raw file changes, including outside the bound span or line-ending changes, make the old
 evidence stale. Manuscript states do not clear mathematical caches.

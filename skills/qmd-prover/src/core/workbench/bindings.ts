@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { atomicJson, cleanId, readJson } from '../infrastructure/files.js';
+import { atomicJson, cleanId, readJson, stableJson } from '../infrastructure/files.js';
 import { withWriteLock } from '../infrastructure/auxiliary.js';
 import { readExternalPolicy } from '../infrastructure/external.js';
+import { readPublishedSnapshot } from '../graph/snapshot.js';
 import { compileProject } from '../semantic/compiler.js';
+import type { Compilation } from '../semantic/compiler.js';
 import { asRecord, hasErrorCode } from '../shared/core.js';
 import type { CompilerOptions, JsonObject, OperationResult } from '../shared/types.js';
+import { verificationContext } from '../verification/protocol.js';
 import { beginAttempt, finishAttempt, inputDigest, UUID, workbenchRoot } from './attempts.js';
 import { resolveSpan, sourceContext } from './tex.js';
 import type { SourceSelector } from './tex.js';
 import { runCodex } from '../../verifiers/codex-events.js';
+import { repairJsonEscapes } from '../../verifiers/lib.js';
 
 export interface BindingSpec {
   source_root: string;
@@ -22,11 +26,78 @@ export interface BindingSpec {
 }
 interface Binding { binding_id: string; fact_id: string; spec: BindingSpec; baseline_hash: string; created_at: string; review_refs: Array<{ id: string; hash: string }> }
 interface Store { schema_version: 1; bindings: Binding[] }
+
+export type AlignmentFindingKind =
+  | 'conversion_error'
+  | 'silent_repair'
+  | 'omission'
+  | 'added_assumption'
+  | 'added_derivation'
+  | 'quantifier_or_condition_drift'
+  | 'equivalence_normalization'
+  | 'other';
+
+export type AlignmentAttribution = 'conversion' | 'manuscript' | 'addition';
+
+export interface AlignmentFinding {
+  kind: AlignmentFindingKind;
+  attribution: AlignmentAttribution;
+  blocking: boolean;
+  summary: string;
+  source_ref?: string;
+  qmd_ref?: string;
+}
+
 export interface AlignmentReport {
   statement_alignment: 'consistent' | 'mismatch' | 'inconclusive';
   proof_coverage: 'complete' | 'partial' | 'mismatch' | 'inconclusive';
-  explanation: string; issues: string[];
+  explanation: string;
+  issues: string[];
+  findings?: AlignmentFinding[];
+  silent_repair_detected?: boolean;
+  unmarked_additions?: boolean;
 }
+
+export type ManuscriptReviewStatus =
+  | 'verified-against-source'
+  | 'verified-with-additions'
+  | 'manuscript-math-rejected'
+  | 'manuscript-math-pending'
+  | 'blocked-by-silent-repair'
+  | 'blocked-by-conversion-mismatch'
+  | 'blocked-by-alignment'
+  | 'stale';
+
+export interface ManuscriptReview {
+  status: ManuscriptReviewStatus;
+  applies_to_manuscript: boolean;
+  mathematical_status: string | null;
+  snapshot_matches_bound_qmd: boolean;
+  attribution: 'none' | 'manuscript' | 'conversion' | 'silent-repair' | 'addition' | 'unverified';
+  assumptions: string[];
+  blocking_findings: AlignmentFinding[];
+  note: string;
+}
+
+const FINDING_KINDS: readonly AlignmentFindingKind[] = [
+  'conversion_error',
+  'silent_repair',
+  'omission',
+  'added_assumption',
+  'added_derivation',
+  'quantifier_or_condition_drift',
+  'equivalence_normalization',
+  'other'
+];
+const ALWAYS_BLOCKING_KINDS = new Set<AlignmentFindingKind>([
+  'conversion_error',
+  'silent_repair',
+  'omission',
+  'added_assumption',
+  'quantifier_or_condition_drift'
+]);
+const FINDING_ATTRIBUTIONS: readonly AlignmentAttribution[] = ['conversion', 'manuscript', 'addition'];
+
 const storeFile = (root: string): string => path.join(root, '.qmd-prover', 'source-bindings.json');
 const receiptFile = (root: string, binding: string, review: string): string => {
   if (!UUID.test(binding) || !UUID.test(review)) throw new Error('Invalid alignment record identity');
@@ -83,8 +154,22 @@ async function parseSpec(root: string, file: string, factId: string): Promise<Bi
     context_files: strings(raw.context_files ?? [], 'context_files'), context_resolutions: resolutions as Record<string, string>, coverage_map };
 }
 
-export async function alignmentInput(root: string, factId: string, spec: BindingSpec, options: CompilerOptions = {}): Promise<{ input: JsonObject; hash: string; unresolved: string[] }> {
-  const compilation = await compileProject(root, { ...options, write: false });
+interface EvaluatedAlignmentInput {
+  compilation: Compilation;
+  selected: Set<string>;
+  input: JsonObject;
+  hash: string;
+  unresolved: string[];
+}
+
+async function evaluateAlignmentInput(
+  root: string,
+  factId: string,
+  spec: BindingSpec,
+  options: CompilerOptions = {},
+  precompiled?: Compilation
+): Promise<EvaluatedAlignmentInput> {
+  const compilation = precompiled ?? await compileProject(root, { ...options, write: false });
   if (!compilation.complete || !compilation.ok) throw new Error('QMD has mechanical errors; resolve them before binding source versions');
   const byId = new Map(compilation.manifest.results.map((fact) => [fact.id, fact]));
   if (!byId.has(factId)) throw new Error(`Unknown QMD fact: ${factId}`);
@@ -112,7 +197,12 @@ export async function alignmentInput(root: string, factId: string, spec: Binding
         proof_hash: fact.proof_hash, dependencies: [...fact.dependencies].sort() };
     }), external_basis: await readExternalPolicy(root) }
   };
-  return { input, hash: inputDigest(input), unresolved };
+  return { compilation, selected, input, hash: inputDigest(input), unresolved };
+}
+
+export async function alignmentInput(root: string, factId: string, spec: BindingSpec, options: CompilerOptions = {}): Promise<{ input: JsonObject; hash: string; unresolved: string[] }> {
+  const { input, hash, unresolved } = await evaluateAlignmentInput(root, factId, spec, options);
+  return { input, hash, unresolved };
 }
 
 export async function bindSource(root: string, id: string, manifest: string, options: CompilerOptions = {}): Promise<OperationResult> {
@@ -130,14 +220,137 @@ export async function bindSource(root: string, id: string, manifest: string, opt
     authored_file: '.qmd-prover/source-bindings.json', note: 'Review evidence is required. Existing .gitignore and mathematical state were not changed.' };
 }
 
+function normalizeFinding(rawValue: unknown): AlignmentFinding {
+  const raw = asRecord(rawValue);
+  const kind = String(raw.kind ?? '') as AlignmentFindingKind;
+  if (!FINDING_KINDS.includes(kind)) throw new Error(`Invalid alignment finding kind: ${String(raw.kind)}`);
+  const attribution = String(raw.attribution ?? '') as AlignmentAttribution;
+  if (!FINDING_ATTRIBUTIONS.includes(attribution)) throw new Error(`Invalid alignment finding attribution: ${String(raw.attribution)}`);
+  if (typeof raw.blocking !== 'boolean') throw new Error('Alignment finding requires boolean blocking');
+  if (typeof raw.summary !== 'string' || !raw.summary.trim()) throw new Error('Alignment finding requires a nonempty summary');
+  if (ALWAYS_BLOCKING_KINDS.has(kind) && !raw.blocking) {
+    throw new Error(`Alignment finding of kind ${kind} must set blocking: true`);
+  }
+  if (kind === 'equivalence_normalization' && raw.blocking) {
+    throw new Error('Lawful equivalence_normalization finding cannot set blocking: true');
+  }
+  const finding: AlignmentFinding = { kind, attribution, blocking: raw.blocking, summary: raw.summary };
+  if (raw.source_ref !== undefined) {
+    if (typeof raw.source_ref !== 'string' || !raw.source_ref.trim()) throw new Error('Alignment finding source_ref must be a nonempty string');
+    finding.source_ref = raw.source_ref;
+  }
+  if (raw.qmd_ref !== undefined) {
+    if (typeof raw.qmd_ref !== 'string' || !raw.qmd_ref.trim()) throw new Error('Alignment finding qmd_ref must be a nonempty string');
+    finding.qmd_ref = raw.qmd_ref;
+  }
+  return finding;
+}
+
 function normalizeAlignment(value: unknown): AlignmentReport {
   const report = asRecord(value);
   if (!['consistent', 'mismatch', 'inconclusive'].includes(String(report.statement_alignment)) || !['complete', 'partial', 'mismatch', 'inconclusive'].includes(String(report.proof_coverage))) throw new Error('Invalid alignment report statuses');
   if (typeof report.explanation !== 'string' || !report.explanation.trim()) throw new Error('Alignment evidence needs an explanation');
   const issues = strings(report.issues ?? [], 'issues');
-  if (report.statement_alignment === 'consistent' && report.proof_coverage === 'complete' && issues.length) throw new Error('Complete alignment cannot retain unresolved issues');
-  return { statement_alignment: report.statement_alignment as AlignmentReport['statement_alignment'], proof_coverage: report.proof_coverage as AlignmentReport['proof_coverage'],
-    explanation: report.explanation, issues };
+
+  let findings: AlignmentFinding[] | undefined;
+  if (report.findings !== undefined) {
+    if (!Array.isArray(report.findings)) throw new Error('Alignment findings must be an array');
+    findings = report.findings.map(normalizeFinding);
+  }
+  if (report.silent_repair_detected !== undefined && typeof report.silent_repair_detected !== 'boolean') {
+    throw new Error('silent_repair_detected must be a boolean');
+  }
+  if (report.unmarked_additions !== undefined && typeof report.unmarked_additions !== 'boolean') {
+    throw new Error('unmarked_additions must be a boolean');
+  }
+
+  const hasSilentRepairFinding = findings?.some((item) => item.kind === 'silent_repair') ?? false;
+  if (hasSilentRepairFinding && report.silent_repair_detected === false) {
+    throw new Error('Contradictory alignment report: silent_repair finding requires silent_repair_detected: true');
+  }
+  const hasUnmarkedAdditionFinding = findings?.some((item) => item.kind === 'added_assumption' || (item.kind === 'added_derivation' && item.blocking)) ?? false;
+  if (hasUnmarkedAdditionFinding && report.unmarked_additions === false) {
+    throw new Error('Contradictory alignment report: unmarked addition finding conflicts with unmarked_additions: false');
+  }
+
+  const silentRepairDetected = report.silent_repair_detected === true || hasSilentRepairFinding;
+  const unmarkedAdditions = report.unmarked_additions === true || hasUnmarkedAdditionFinding;
+  const hasBlockingFinding = findings?.some((item) => item.blocking) ?? false;
+
+  if (
+    report.statement_alignment === 'consistent'
+    && report.proof_coverage === 'complete'
+    && (issues.length > 0 || silentRepairDetected || unmarkedAdditions || hasBlockingFinding)
+  ) {
+    throw new Error('Complete alignment cannot retain unresolved issues, blocking findings, silent repairs, or unmarked additions');
+  }
+
+  return {
+    statement_alignment: report.statement_alignment as AlignmentReport['statement_alignment'],
+    proof_coverage: report.proof_coverage as AlignmentReport['proof_coverage'],
+    explanation: report.explanation,
+    issues,
+    ...(findings !== undefined ? { findings } : {}),
+    ...(report.silent_repair_detected !== undefined || hasSilentRepairFinding ? { silent_repair_detected: silentRepairDetected } : {}),
+    ...(report.unmarked_additions !== undefined || hasUnmarkedAdditionFinding ? { unmarked_additions: unmarkedAdditions } : {})
+  };
+}
+
+export function bindingStatusFromReport(report: AlignmentReport): 'aligned' | 'mismatch' | 'needs-review' {
+  if (
+    report.statement_alignment === 'mismatch'
+    || report.proof_coverage === 'partial'
+    || report.proof_coverage === 'mismatch'
+    || report.silent_repair_detected === true
+    || report.unmarked_additions === true
+    || (report.findings ?? []).some((finding) => finding.blocking)
+  ) {
+    return 'mismatch';
+  }
+  if (report.statement_alignment === 'consistent' && report.proof_coverage === 'complete') {
+    return 'aligned';
+  }
+  return 'needs-review';
+}
+
+function parseAlignmentResponse(rawText: string): unknown {
+  const source = String(rawText ?? '').trim();
+  try {
+    return JSON.parse(source);
+  } catch { /* Fall back to balanced JSON extraction with TeX escape repair. */ }
+  for (let start = 0; start < source.length; start += 1) {
+    if (source[start] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let end = start; end < source.length; end += 1) {
+      const char = source[end];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') inString = true;
+      else if (char === '{') depth += 1;
+      else if (char === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          const candidate = source.slice(start, end + 1);
+          for (const variant of [candidate, repairJsonEscapes(candidate)]) {
+            try {
+              const parsed: unknown = JSON.parse(variant);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'statement_alignment' in parsed) {
+                return parsed;
+              }
+            } catch { /* Try repaired variant or continue scanning. */ }
+          }
+          break;
+        }
+      }
+    }
+  }
+  throw new Error('Alignment reviewer did not return a valid JSON alignment object');
 }
 
 async function bindingById(root: string, id: string): Promise<Binding> {
@@ -147,28 +360,157 @@ async function bindingById(root: string, id: string): Promise<Binding> {
   return binding;
 }
 
+async function computeManuscriptReview(
+  binding: Binding,
+  bindingStatus: string,
+  report: AlignmentReport | null,
+  evaluated: EvaluatedAlignmentInput,
+  snapshotPromise: Promise<Awaited<ReturnType<typeof readPublishedSnapshot>>>
+): Promise<ManuscriptReview> {
+  const blockingFindings = (report?.findings ?? []).filter((finding) => finding.blocking);
+  const snapshot = await snapshotPromise;
+  const currentById = new Map(evaluated.compilation.manifest.results.map((fact) => [fact.id, fact]));
+  const snapManifestById = new Map((snapshot?.manifest.results ?? []).map((fact) => [fact.id, fact]));
+  const snapNodeById = new Map((snapshot?.graph.nodes ?? []).map((node) => [node.id, node]));
+
+  let snapshotMatchesBoundQmd = Boolean(snapshot);
+  if (snapshotMatchesBoundQmd) {
+    for (const id of evaluated.selected) {
+      const cur = currentById.get(id);
+      const snap = snapManifestById.get(id);
+      if (
+        !cur
+        || !snap
+        || cur.statement_hash !== snap.statement_hash
+        || cur.proof_hash !== snap.proof_hash
+        || stableJson([...cur.dependencies].sort(), 0) !== stableJson([...snap.dependencies].sort(), 0)
+      ) {
+        snapshotMatchesBoundQmd = false;
+        break;
+      }
+    }
+  }
+
+  const targetNode = snapshotMatchesBoundQmd ? snapNodeById.get(binding.fact_id) : undefined;
+  const mathematicalStatus = targetNode?.global_verification?.status ?? null;
+  const assumptions = [...(targetNode?.global_verification?.assumptions ?? [])];
+
+  if (bindingStatus === 'stale') {
+    return {
+      status: 'stale', applies_to_manuscript: false, mathematical_status: mathematicalStatus,
+      snapshot_matches_bound_qmd: snapshotMatchesBoundQmd, attribution: 'unverified', assumptions, blocking_findings: blockingFindings,
+      note: 'Bound TeX or QMD inputs changed since the alignment baseline; diagnostic QMD verdicts do not apply to the manuscript until re-aligned.'
+    };
+  }
+  if (bindingStatus === 'unavailable' || bindingStatus === 'needs-review') {
+    return {
+      status: 'blocked-by-alignment', applies_to_manuscript: false, mathematical_status: mathematicalStatus,
+      snapshot_matches_bound_qmd: snapshotMatchesBoundQmd, attribution: 'unverified', assumptions, blocking_findings: blockingFindings,
+      note: 'Alignment evidence is missing, inconclusive, or unavailable; diagnostic QMD verdicts apply only to the QMD text, not the manuscript.'
+    };
+  }
+  if (bindingStatus === 'mismatch') {
+    const silentRepair = report?.silent_repair_detected === true || blockingFindings.some((finding) => finding.kind === 'silent_repair');
+    return {
+      status: silentRepair ? 'blocked-by-silent-repair' : 'blocked-by-conversion-mismatch',
+      applies_to_manuscript: false,
+      mathematical_status: mathematicalStatus,
+      snapshot_matches_bound_qmd: snapshotMatchesBoundQmd,
+      attribution: silentRepair ? 'silent-repair' : 'conversion',
+      assumptions,
+      blocking_findings: blockingFindings,
+      note: silentRepair
+        ? 'QMD silently repaired or filled a gap present in the TeX manuscript; the original manuscript defect remains unverified and cannot pass.'
+        : 'QMD representation does not faithfully match the TeX manuscript; diagnostic mathematical results apply only to the QMD text, not the manuscript.'
+    };
+  }
+
+  const coverageTargets = [...new Set([binding.fact_id, ...binding.spec.coverage_map.flatMap((row) => row.qmd_ids)])];
+  const targetStatuses = coverageTargets.map((id) => snapNodeById.get(id)?.global_verification?.status ?? null);
+  const allTargetsChecked = snapshotMatchesBoundQmd
+    && targetStatuses.every((value) => value === 'verified' || value === 'rejected' || value === 'disproved');
+
+  if (!allTargetsChecked) {
+    return {
+      status: 'manuscript-math-pending', applies_to_manuscript: false, mathematical_status: mathematicalStatus,
+      snapshot_matches_bound_qmd: snapshotMatchesBoundQmd, attribution: 'unverified', assumptions, blocking_findings: [],
+      note: 'Manuscript and QMD are aligned, but current mathematical inspection for the bound QMD closure is incomplete or pending.'
+    };
+  }
+
+  if (targetStatuses.some((value) => value === 'rejected' || value === 'disproved')) {
+    return {
+      status: 'manuscript-math-rejected', applies_to_manuscript: true, mathematical_status: mathematicalStatus,
+      snapshot_matches_bound_qmd: true, attribution: 'manuscript', assumptions, blocking_findings: [],
+      note: 'Source-faithful QMD representation was mathematically rejected or disproved; the defect belongs to the manuscript claim or proof (AI review is not formal proof).'
+    };
+  }
+
+  const hasExplicitAddition = (report?.findings ?? []).some((finding) => finding.kind === 'added_derivation');
+  if (hasExplicitAddition) {
+    return {
+      status: 'verified-with-additions', applies_to_manuscript: false, mathematical_status: mathematicalStatus,
+      snapshot_matches_bound_qmd: true, attribution: 'addition', assumptions, blocking_findings: [],
+      note: 'Aligned and mathematically verified with explicit auxiliary derivations/additions beyond the original TeX proof; confirm whether the manuscript intends to adopt those additions.'
+    };
+  }
+
+  return {
+    status: 'verified-against-source', applies_to_manuscript: true, mathematical_status: mathematicalStatus,
+    snapshot_matches_bound_qmd: true, attribution: 'none', assumptions, blocking_findings: [],
+    note: 'Bound source and QMD are aligned and the current published mathematical snapshot is verified (informal AI review and machine checks, not formal verification).'
+  };
+}
+
 export async function sourceStatus(root: string, factId?: string, options: CompilerOptions = {}): Promise<OperationResult> {
   const store = await readStore(root);
   const selected = store.bindings.filter((binding) => !factId || binding.fact_id === cleanId(factId));
+  let compilationPromise: Promise<Compilation> | null = null;
+  let snapshotPromise: Promise<Awaited<ReturnType<typeof readPublishedSnapshot>>> | null = null;
+  const getCompilation = (): Promise<Compilation> => {
+    compilationPromise ??= compileProject(root, { ...options, write: false });
+    return compilationPromise;
+  };
+  const getSnapshot = (): Promise<Awaited<ReturnType<typeof readPublishedSnapshot>>> => {
+    snapshotPromise ??= getCompilation().then(async (compilation) => {
+      const context = await verificationContext(compilation);
+      return readPublishedSnapshot(compilation, context.contextHash);
+    });
+    return snapshotPromise;
+  };
+
   const statuses: JsonObject[] = [];
   for (const binding of selected) {
     try {
-      const current = await alignmentInput(root, binding.fact_id, binding.spec, options);
-      let status = current.unresolved.length ? 'unavailable' : current.hash !== binding.baseline_hash ? 'stale' : 'needs-review';
+      const precompiled = await getCompilation();
+      const current = await evaluateAlignmentInput(root, binding.fact_id, binding.spec, options, precompiled);
+      let status: 'unavailable' | 'stale' | 'needs-review' | 'aligned' | 'mismatch' =
+        current.unresolved.length ? 'unavailable' : current.hash !== binding.baseline_hash ? 'stale' : 'needs-review';
       let review: JsonObject | null = null;
+      let normalizedReport: AlignmentReport | null = null;
       if (status === 'needs-review' && binding.review_refs.length) {
         const ref = binding.review_refs.at(-1)!;
         review = await readJson<JsonObject>(receiptFile(root, binding.binding_id, ref.id));
         if (inputDigest(review) !== ref.hash) throw new Error('Alignment evidence integrity check failed');
         if (review.binding_id !== binding.binding_id || review.alignment_input_hash !== current.hash || inputDigest(review.input) !== current.hash) throw new Error('Alignment evidence identity or input hash mismatch');
-        const report = normalizeAlignment(review.report);
-        status = report.statement_alignment === 'mismatch' || ['partial', 'mismatch'].includes(report.proof_coverage) ? 'mismatch'
-          : report.statement_alignment === 'consistent' && report.proof_coverage === 'complete' ? 'aligned' : 'needs-review';
+        normalizedReport = normalizeAlignment(review.report);
+        status = bindingStatusFromReport(normalizedReport);
       }
-      statuses.push({ binding_id: binding.binding_id, fact_id: binding.fact_id, binding_status: status, alignment_input_hash: current.hash,
-        baseline_hash: binding.baseline_hash, unresolved: current.unresolved, review, source_root: binding.spec.source_root });
+      const manuscriptReview = await computeManuscriptReview(binding, status, normalizedReport, current, getSnapshot());
+      statuses.push({
+        binding_id: binding.binding_id, fact_id: binding.fact_id, binding_status: status, alignment_input_hash: current.hash,
+        baseline_hash: binding.baseline_hash, unresolved: current.unresolved, review, manuscript_review: manuscriptReview,
+        source_root: binding.spec.source_root
+      });
     } catch (error) {
-      statuses.push({ binding_id: binding.binding_id, fact_id: binding.fact_id, binding_status: 'unavailable', error: String(error) });
+      statuses.push({
+        binding_id: binding.binding_id, fact_id: binding.fact_id, binding_status: 'unavailable', error: String(error),
+        manuscript_review: {
+          status: 'blocked-by-alignment', applies_to_manuscript: false, mathematical_status: null,
+          snapshot_matches_bound_qmd: false, attribution: 'unverified', assumptions: [], blocking_findings: [],
+          note: 'Binding could not be validated; mathematical verdicts cannot be attributed to the manuscript.'
+        }
+      });
     }
   }
   return { operation: 'workbench-source-status', ok: true, bindings: statuses,
@@ -193,13 +535,16 @@ export async function reviewSource(root: string, id: string, settings: { evidenc
     attempt = await beginAttempt(root, frozen.input, { kind: 'alignment', fact_id: binding.fact_id, binding_id: id, alignment_input_hash: frozen.hash,
       backend: 'codex', requested_model: settings.model, requested_effort: settings.effort || 'high', executable: settings.executable || 'codex' });
     try {
-      const prompt = ['Compare the recorded TeX statement/proof with the QMD representation. This is an alignment audit, not mathematical verification.',
-        'Check every hypothesis, quantifier, definition, normalization and conclusion. Extra assumptions, stronger/weaker targets, and omitted load-bearing proof steps must be reported.',
+      const prompt = [
+        'Compare the recorded TeX statement/proof with the QMD representation. This is a source-faithfulness alignment audit, NOT mathematical verification.',
+        'Check every hypothesis, quantifier, variable domain, boundary case, definition, normalization, and conclusion. Never treat the target statement as a premise.',
+        'Distinguish: (1) faithful representation (including faithfully preserving a flawed TeX proof -> consistent/complete), (2) lawful equivalence_normalization (blocking: false), (3) explicit added_derivation (blocking: false when clearly auxiliary and non-contradictory, or blocking: true if unmarked), (4) conversion_error / quantifier_or_condition_drift / omission / added_assumption (blocking: true -> mismatch), and (5) silent_repair where QMD quietly patches a gap or flaw in the TeX proof (MUST set silent_repair_detected: true, proof_coverage: mismatch, blocking: true).',
         'Do not execute tools, read project files, or use prior sessions. Use only the supplied source corpus. Literal matching or complete span coverage alone is not semantic equivalence.',
-        'Return one JSON object: statement_alignment (consistent|mismatch|inconclusive), proof_coverage (complete|partial|mismatch|inconclusive), explanation (nonempty string), issues (string array).',
-        JSON.stringify(frozen.input)].join('\n\n');
+        'Return one JSON object: statement_alignment (consistent|mismatch|inconclusive), proof_coverage (complete|partial|mismatch|inconclusive), explanation (nonempty string), issues (string array), and optional structured fields findings ([{kind, attribution: conversion|manuscript|addition, blocking, summary, source_ref?, qmd_ref?}]), silent_repair_detected (boolean), unmarked_additions (boolean).',
+        JSON.stringify(frozen.input)
+      ].join('\n\n');
       const response = await runCodex(prompt, { ...settings, effort: settings.effort || 'high', captureDirectory: attempt.directory });
-      report = normalizeAlignment(JSON.parse(response.text));
+      report = normalizeAlignment(parseAlignmentResponse(response.text));
       reviewer = { kind: 'ai', backend: 'codex', requested_model: settings.model, attempt_id: attempt.id };
       const current = await alignmentInput(root, binding.fact_id, binding.spec, options);
       if (current.hash !== frozen.hash) throw new Error('Source changed during alignment review; result was not applied');
@@ -226,7 +571,6 @@ export async function reviewSource(root: string, id: string, settings: { evidenc
     await atomicJson(storeFile(root), store);
   });
   return { operation: 'workbench-source-review', ok: true, binding_id: id, review_id: reviewId,
-    binding_status: report.statement_alignment === 'mismatch' || ['partial', 'mismatch'].includes(report.proof_coverage) ? 'mismatch'
-      : report.statement_alignment === 'consistent' && report.proof_coverage === 'complete' ? 'aligned' : 'needs-review',
+    binding_status: bindingStatusFromReport(report),
     reviewer, report };
 }
