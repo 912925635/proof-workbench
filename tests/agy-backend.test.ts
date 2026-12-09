@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { doctorProject } from '../skills/qmd-prover/src/commands/doctor/index.js';
 import { listAttempts, readAttempt } from '../skills/qmd-prover/src/core/workbench/attempts.js';
@@ -9,6 +12,7 @@ import { showSession, resumeSession, renderWorkbench } from '../skills/qmd-prove
 import { options, result } from './support.js';
 import { fakeCodex } from './workbench-support.js';
 
+const cli = fileURLToPath(new URL('../skills/qmd-prover/scripts/qmd-prover.js', import.meta.url));
 const { inspectProject } = await import(new URL('../skills/qmd-prover/scripts/commands/inspect/index.js', import.meta.url).href) as typeof import('../skills/qmd-prover/src/commands/inspect/index.js');
 
 async function fakeAgyCli(root: string, mode: 'ok' | 'reject' | 'quota' | 'unauth' = 'ok'): Promise<string> {
@@ -204,4 +208,42 @@ test('AGY backend fails closed on blank model, quota warning end_turn, and -3200
   const unauthAttempt = (await listAttempts(unauthRoot)).attempts[0];
   assert.equal(unauthAttempt.state, 'failed');
   assert.equal(unauthAttempt.rpc_error_code, -32000);
+});
+
+test('AGY backend integrates with CLI workbench jobs plan/run/history/costs using compiled dispatcher', async (t) => {
+  const root = await agyProject(t);
+  const exe = await fakeAgyCli(root, 'ok');
+  await writeFile(
+    path.join(root, '.qmd-prover', 'config.yml'),
+    `verification:\n  backend: agy\n  executable: ${JSON.stringify(exe.replaceAll('\\', '/'))}\n  model: gemini-4-neon\n  effort: high\n`
+  );
+  const pandocCmd = existsSync('/usr/bin/pandoc') ? '/usr/bin/pandoc' : options.pandoc;
+  const runCli = (args: string[]) => new Promise<{ code: number; value: Record<string, any> }>((resolve, reject) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, QMD_PROVER_PANDOC: pandocCmd };
+    delete env.QMD_PROVER_VERIFIER;
+    execFile(process.execPath, [cli, ...args], { cwd: root, env }, (error, stdout) => {
+      try { resolve({ code: error ? Number(error.code) : 0, value: JSON.parse(stdout) }); } catch (e) { reject(e); }
+    });
+  });
+
+  const planned = await runCli(['workbench', 'jobs', 'plan', 'project', '--save', 'plan.json']);
+  assert.equal(planned.code, 0);
+  assert.equal(planned.value.model_calls, 0);
+
+  const ran = await runCli(['workbench', 'jobs', 'run', 'plan.json']);
+  assert.equal(ran.code, 0, JSON.stringify(ran.value));
+  assert.equal(ran.value.verification.global_verified, 1);
+  assert.equal(ran.value.verification.verifier_calls, 1);
+
+  const history = await runCli(['workbench', 'history', 'fact', '@lem-even']);
+  assert.equal(history.code, 0);
+  assert.equal(history.value.attempts.length, 1);
+  assert.equal(history.value.attempts[0].backend, 'agy');
+  assert.equal(history.value.attempts[0].confirmed_model, 'gemini-4-neon');
+
+  const costs = await runCli(['workbench', 'costs']);
+  assert.equal(costs.code, 0);
+  assert.equal(costs.value.attempt_count, 1);
+  assert.equal(costs.value.unknown_usage_attempts, 0);
+  assert.equal(costs.value.known_usage.total_tokens, 30);
 });

@@ -239,3 +239,46 @@ test('AGY ACP cleans up spawned descendant processes on timeout, AbortSignal can
   const normalPid = Number(await readFile(normalPidFile, 'utf8'));
   assert.equal(await alive(normalPid), false);
 });
+
+test('AGY ACP supports configId and choices option schema variants and still enforces confirmation', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'qmd-agy-choices-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const makeScript = async (name: string, downgrade: boolean) => {
+    const file = path.join(root, name);
+    await writeFile(file, `#!/usr/bin/env node
+import readline from 'node:readline';
+let selectedModel = 'default-model';
+let selectedEffort = 'medium';
+const send = (v) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...v }) + '\\n');
+const opts = () => [
+  { configId: 'model', currentValue: selectedModel, choices: [{ value: 'gemini-4-neon', name: 'Neon' }] },
+  { configId: 'thought_level', currentValue: selectedEffort, choices: [{ value: 'low' }, { value: 'high' }] }
+];
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') send({ id: req.id, result: { protocolVersion: 1, agentInfo: { version: '1.5.27' } } });
+  else if (req.method === 'session/new') send({ id: req.id, result: { sessionId: 'sess-choices', configOptions: opts() } });
+  else if (req.method === 'session/set_config_option') {
+    if (req.params.configId === 'model') selectedModel = ${downgrade ? "'other-model'" : 'req.params.value'};
+    if (req.params.configId === 'thought_level') selectedEffort = req.params.value;
+    send({ id: req.id, result: { configOptions: opts() } });
+  } else if (req.method === 'session/prompt') {
+    send({ method: 'session/update', params: { sessionId: 'sess-choices', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"correct"}' } } } });
+    send({ id: req.id, result: { stopReason: 'end_turn' } });
+  } else if (req.method === 'session/close') {
+    send({ id: req.id, result: {} });
+    process.exit(0);
+  }
+});`);
+    await chmod(file, 0o700);
+    return file;
+  };
+  const okExe = await makeScript('ok-choices.mjs', false);
+  const res = await runAgyAcp('Synthetic only', { executable: okExe, model, effort: 'high', timeoutMs: 3000 });
+  assert.equal(res.confirmedModel, model);
+  assert.equal(res.confirmedEffort, 'high');
+
+  const downgradeExe = await makeScript('bad-choices.mjs', true);
+  await assert.rejects(runAgyAcp('Synthetic only', { executable: downgradeExe, model, effort: 'high', timeoutMs: 3000 }), /confirm requested model/);
+});

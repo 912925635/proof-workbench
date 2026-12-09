@@ -41,8 +41,9 @@ function extractOptionValues(rawOptions) {
         const item = entry;
         if (typeof item.value === 'string' && item.value)
             values.push(item.value);
-        if (Array.isArray(item.options))
-            values.push(...extractOptionValues(item.options));
+        const nested = item.options ?? item.choices;
+        if (Array.isArray(nested))
+            values.push(...extractOptionValues(nested));
     }
     return values;
 }
@@ -52,13 +53,18 @@ function parseConfigOptions(value) {
     const parsed = [];
     for (const item of value) {
         const opt = record(item, 'Invalid ACP configOption entry');
-        if (typeof opt.id !== 'string' || !opt.id)
+        const id = typeof opt.id === 'string' && opt.id
+            ? opt.id
+            : typeof opt.configId === 'string' && opt.configId
+                ? opt.configId
+                : '';
+        if (!id)
             throw new AgyAcpError('ACP configOption missing id');
         parsed.push({
-            id: opt.id,
+            id,
             category: typeof opt.category === 'string' ? opt.category : null,
             currentValue: typeof opt.currentValue === 'string' ? opt.currentValue : null,
-            allowedValues: extractOptionValues(opt.options)
+            allowedValues: extractOptionValues(opt.options ?? opt.choices)
         });
     }
     return parsed;
