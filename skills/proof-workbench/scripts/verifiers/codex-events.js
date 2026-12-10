@@ -88,6 +88,8 @@ export async function runCodex(prompt, options) {
             throw new Error('Unsupported reasoning effort');
         args.push('-c', `model_reasoning_effort="${options.effort}"`);
     }
+    if (options.outputSchemaPath)
+        args.push('--output-schema', options.outputSchemaPath);
     args.push('-');
     const invocation = codexInvocation(options.executable || 'codex', args);
     const result = await new Promise((resolve, reject) => {

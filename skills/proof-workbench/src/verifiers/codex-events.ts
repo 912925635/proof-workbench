@@ -64,13 +64,14 @@ export function decodeCodexEvents(raw: string): { text: string; execution: JsonO
   } };
 }
 
-export async function runCodex(prompt: string, options: { executable?: string; model?: string; effort?: string; captureDirectory?: string }): Promise<{ text: string; usage?: VerifierUsage }> {
+export async function runCodex(prompt: string, options: { executable?: string; model?: string; effort?: string; captureDirectory?: string; outputSchemaPath?: string }): Promise<{ text: string; usage?: VerifierUsage }> {
   const args = ['exec', '--json', '--sandbox', 'read-only', '--skip-git-repo-check'];
   if (options.model) args.push('--model', options.model);
   if (options.effort) {
     if (!/^(low|medium|high|xhigh|max)$/u.test(options.effort)) throw new Error('Unsupported reasoning effort');
     args.push('-c', `model_reasoning_effort="${options.effort}"`);
   }
+  if (options.outputSchemaPath) args.push('--output-schema', options.outputSchemaPath);
   args.push('-');
   const invocation = codexInvocation(options.executable || 'codex', args);
   const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
