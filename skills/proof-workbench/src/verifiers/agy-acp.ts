@@ -441,7 +441,7 @@ export async function runAgyAcp(prompt: string, options: AgyOptions): Promise<Ag
         const init = await request('initialize', {
           protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: 'qmd-prover-agy', version: '0.2.0-beta.2' }
+          clientInfo: { name: 'qmd-prover-agy', version: '0.3.0' }
         });
         if (init.protocolVersion !== 1) throw new AgyAcpError('Unsupported ACP protocol version');
         if (init.agentInfo && typeof record(init.agentInfo).version === 'string') {

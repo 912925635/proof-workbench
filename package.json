@@ -1,6 +1,6 @@
 {
   "name": "proof-workbench",
-  "version": "0.2.0-beta.2",
+  "version": "0.3.0",
   "description": "ProofWorkbench — an AI-assisted Quarto mathematical research and proof review workbench",
   "type": "module",
   "bin": {

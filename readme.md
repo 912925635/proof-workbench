@@ -122,7 +122,7 @@ From here on you only talk to it. You do not type any more commands.
 
 Say to your assistant:
 
-> **"Install the proof-workbench skill from `github.com/912925635/qmd-prover_yang`. First read its `readme.md`
+> **"Install the proof-workbench skill from `github.com/912925635/proof-workbench`. First read its `readme.md`
 > carefully. Then check that Node, Pandoc, and Quarto are set up, and set it up in this folder."**
 
 It downloads the project, installs the `proof-workbench` command (and `qmd-prover` alias), places the skill where it can read it,
@@ -219,8 +219,8 @@ also installed as a compatibility alias) and the skill (the documentation your a
 Download the project and install both:
 
 ```bash
-git clone https://github.com/912925635/qmd-prover_yang
-cd qmd-prover_yang
+git clone https://github.com/912925635/proof-workbench
+cd proof-workbench
 npm install
 
 # 1. Install the engine once — puts `proof-workbench` (and `qmd-prover` alias) on PATH:
@@ -285,7 +285,7 @@ setting is explained in the [settings reference](skills/proof-workbench/referenc
 > skip the environment checks, and never use a mutation flag or change project policy without explicit
 > user approval.
 
-**1. Get the source.** Clone or download `https://github.com/912925635/qmd-prover_yang`. It has two
+**1. Get the source.** Clone or download `https://github.com/912925635/proof-workbench`. It has two
 halves: the `proof-workbench` command (the engine) and the `skills/proof-workbench/` documentation folder.
 
 **2. Install the engine once, on the host's `PATH`.** First check whether it is already there: run
@@ -294,8 +294,8 @@ Otherwise confirm Node 20+ and install it:
 
 ```bash
 proof-workbench version    # already prints versions? the engine is installed — skip to step 3
-git clone https://github.com/912925635/qmd-prover_yang
-cd qmd-prover_yang
+git clone https://github.com/912925635/proof-workbench
+cd proof-workbench
 node --version             # must be >= 20
 npm install
 npm install -g .           # links this checkout onto PATH as `proof-workbench` (plus `qmd-prover` alias); do not delete it after

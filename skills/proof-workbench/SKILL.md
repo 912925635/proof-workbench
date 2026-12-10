@@ -95,7 +95,7 @@ If `proof-workbench` is not found, the engine is not installed yet. Install it o
 then available in every project:
 
 ```bash
-# From a checkout of github.com/912925635/qmd-prover_yang:
+# From a checkout of github.com/912925635/proof-workbench:
 npm install -g .        # puts `proof-workbench` (and `qmd-prover` alias) on PATH, backed by this checkout
 npm link                # equivalent — npm links a local folder either way
 ```
