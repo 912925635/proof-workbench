@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile, appendFile, cp } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, appendFile, cp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -49,6 +49,7 @@ test('UTF-8 label spans preserve BOM/Chinese/CRLF byte offsets and reject ambigu
   assert.equal(span.start_line, 3);
   await assert.rejects(resolveSpan(f.paper, { file: 'main.tex', label: 'ignored' }), /Missing label/);
   await assert.rejects(resolveSpan(f.paper, { file: 'main.tex', start_byte: 1, end_byte: 6 }), /UTF-8/);
+  await assert.rejects(resolveSpan(f.paper, { file: 'main.tex', start_byte: span.start_byte + 2, end_byte: span.end_byte }), /splits a TeX control/);
   await appendFile(f.file, '\\begin{lemma}\\label{thm:test}Duplicate.\\end{lemma}');
   await assert.rejects(resolveSpan(f.paper, { file: 'main.tex', label: 'thm:test' }), /Ambiguous/);
 });
@@ -78,6 +79,15 @@ test('binding starts needs-review; attestation aligns; TeX edits stale the bindi
   assert.equal(reused.verification.global_verified, 1);
   const refreshed = await reviewSource(f.root, String(binding.binding_id), { evidence: await attest(f.root, stale[0]) }, options);
   assert.equal(refreshed.binding_status, 'aligned');
+
+  const qmdFile = path.join(f.root, 'work.qmd');
+  await writeFile(qmdFile, qmd.replace('A test claim.', 'Under the new assumption $x>0$, a test claim.'));
+  const changedClaim = (await sourceStatus(f.root, undefined, options)).bindings as JsonObject[];
+  assert.equal(changedClaim[0].binding_status, 'stale');
+  assert.equal((changedClaim[0].manuscript_review as JsonObject).applies_to_manuscript, false);
+  const rechecked = await inspectProject(f.root, options);
+  assert.equal(rechecked.verification.cache_hits, 0);
+  assert.equal(rechecked.verification.verifier_calls, 1);
 });
 
 test('changing the mathematical model does not change alignment input; changing QMD proof does', async (t) => {
@@ -533,4 +543,178 @@ test('multi-fact coverage_map, assumed footprints, inconclusive alignment, dispr
     assert.equal(row.binding_status, 'aligned');
     assert.equal((row.manuscript_review as JsonObject).status, 'manuscript-math-pending');
   }
+});
+
+test('macro mapping is reused across bindings, expands mandatory arguments, and stales review after a definition edit', async (t) => {
+  const f = await fixture(t, String.raw`\usepackage{amsmath,amssymb,bm}
+\newcommand{\paperVector}[1]{\bm{#1}}
+\newcommand{\paperBold}[1]{\paperVector{#1}}
+\newcommand{\paperNumber}{\mathbb{R}}
+`);
+  const source = (await readFile(f.file, 'utf8')).replace(String.raw`\alpha\in\mathbb{R}`,
+    String.raw`\paperBold{\alpha}\in\paperNumber` + '\n');
+  await writeFile(f.file, source);
+  const first = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  const second = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(first.binding_status, 'needs-review');
+  assert.deepEqual(first.macro_mapping, second.macro_mapping);
+  const mappingRef = first.macro_mapping as { hash: string; path: string };
+  const mapping = JSON.parse(await readFile(path.join(f.root, mappingRef.path), 'utf8'));
+  assert.equal(mapping.definitions.length, 3);
+  const vector = mapping.definitions[0];
+  assert.equal(vector.parameters, 1);
+  assert.equal(vector.expansion, String.raw`\bm{#1}`);
+  assert.equal(Buffer.from(source).subarray(vector.start_byte, vector.end_byte).toString(), vector.source);
+  assert.match(vector.fingerprint, /^sha256:[a-f0-9]{64}$/);
+  const projections = first.macro_projections as Array<{ role: string; expansion: string }>;
+  assert.equal(projections[0].role, 'statement');
+  assert.ok(projections[0].expansion.includes(String.raw`\bm{\alpha}\in\mathbb{R}$`));
+  assert.equal(await readFile(f.file, 'utf8'), source);
+
+  await reviewSource(f.root, String(first.binding_id), { evidence: await attest(f.root, first) }, options);
+  await writeFile(f.file, source.replace(String.raw`\mathbb{R}}`, String.raw`\mathbb{C}}`));
+  const current = (await sourceStatus(f.root, undefined, options)).bindings as JsonObject[];
+  assert.equal(current[0].binding_status, 'stale');
+  assert.notDeepEqual(current[0].macro_mapping, mappingRef);
+  assert.ok((current[0].macro_projections as typeof projections)[0].expansion.includes(String.raw`\mathbb{C}`));
+  assert.equal(JSON.parse(await readFile(path.join(f.root, mappingRef.path), 'utf8')).definitions[0].fingerprint, vector.fingerprint);
+});
+
+test('unresolved source commands and unproved macro scope cannot produce binding evidence', async (t) => {
+  const f = await fixture(t);
+  const original = (await readFile(f.file, 'utf8')).replace(String.raw`\alpha\in\mathbb{R}`, String.raw`\paperNorm{x}`);
+  for (const [preamble, message] of [
+    ['', /unresolved TeX control/],
+    [String.raw`\newcommand{\paperNorm}[1][x]{\left|{#1}\right|}`, /unsupported argument signature/],
+    [String.raw`\newcommand{\paperNorm}[1]{\paperNorm{#1}}`, /recursive macro/],
+    [String.raw`\begingroup\newcommand{\paperNorm}[1]{\bm{#1}}\endgroup`, /unproven|lacks proven/],
+    [String.raw`\newcommand{\paperNorm}[1]{\bm{#1}}\renewcommand{\paperNorm}[1]{\mathbf{#1}}`, /ambiguous or redefined/],
+    [String.raw`\iftrue\newcommand{\paperNorm}[1]{\bm{#1}}\fi`, /unsupported TeX control/]
+  ] as const) {
+    await writeFile(f.file, `${preamble}\n${original}`);
+    const bound = await bindSource(f.root, 'lem-trace', f.manifest, options);
+    assert.equal(bound.binding_status, 'unavailable');
+    assert.match(JSON.stringify(bound.unresolved).replaceAll('\\\\', '\\'), message);
+    assert.ok(!(bound.macro_projections as unknown[] | undefined)?.length);
+    const result = await reviewSource(f.root, String(bound.binding_id), { evidence: await attest(f.root, bound) }, options);
+    assert.equal(result.ok, false);
+  }
+});
+
+test('stock rendering context is scoped to bound spans and custom context remains fingerprinted', async (t) => {
+  const f = await fixture(t, String.raw`% \begin{verbatim}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\usepackage{amsmath}
+`);
+  const source = await readFile(f.file, 'utf8');
+  const stock = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(stock.binding_status, 'needs-review');
+  assert.deepEqual((stock.dependency_policy as Array<{ package: string; policy: string }>).map((row) => row.policy),
+    ['hyperref-link-rendering-outside-bound-spans', 'standard-math-interface']);
+
+  await writeFile(path.join(f.paper, 'hyperref.sty'), String.raw`\input{pd1enc.def}`);
+  const local = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(local.binding_status, 'unavailable');
+  assert.match(JSON.stringify(local.unresolved), /pd1enc\.def/);
+
+  await rm(path.join(f.paper, 'hyperref.sty'));
+  await writeFile(f.file, source.replace('A test argument.', String.raw`A test argument uses \autoref{thing}.`));
+  const referenced = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(referenced.binding_status, 'unavailable');
+  assert.match(JSON.stringify(referenced.unresolved), /external usepackage hyperref/);
+
+  await writeFile(path.join(f.paper, 'setup.tex'), String.raw`\hypersetup{pdfencoding=none}`);
+  await writeFile(f.file, String.raw`\input{setup}` + '\n' + source);
+  const hook = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(hook.binding_status, 'unavailable');
+  assert.match(JSON.stringify(hook.unresolved), /package setup outside the fixed interface policy/);
+
+  await writeFile(f.file, String.raw`\usepackage{semantic-operators}` + '\n' + source);
+  const semantic = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(semantic.binding_status, 'unavailable');
+  assert.match(JSON.stringify(semantic.unresolved), /external usepackage semantic-operators/);
+  await writeFile(path.join(f.paper, 'semantic-operators.sty'), String.raw`\input{missing-lemma.tex}`);
+  const missing = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(missing.binding_status, 'unavailable');
+  assert.match(JSON.stringify(missing.unresolved), /missing-lemma\.tex/);
+});
+
+test('only stock protrusion without local settings or page-dependent spans uses the microtype policy', async (t) => {
+  const declaration = String.raw`\usepackage[protrusion=true, expansion=false]{microtype}`;
+  const f = await fixture(t, declaration + '\n');
+  const original = await readFile(f.file, 'utf8');
+  const bind = () => bindSource(f.root, 'lem-trace', f.manifest, options);
+  const stock = await bind();
+  assert.equal(stock.binding_status, 'needs-review');
+  assert.equal((stock.dependency_policy as JsonObject[])[0].policy, 'microtype-protrusion-only');
+
+  for (const adversarial of [
+    original.replace('expansion=false', 'expansion=true'),
+    original.replace('expansion=false', 'expan sion=false'),
+    original.replace(declaration, '{' + declaration + '}'),
+    original.replace('expansion=false', 'expansion=false,config=custom'),
+    original.replace('A test argument.', String.raw`See page \pageref{sample}.`),
+    original.replace(declaration, declaration + '\n' + String.raw`\microtypesetup{protrusion=false}`)
+  ]) {
+    await writeFile(f.file, adversarial);
+    const blocked = await bind();
+    assert.equal(blocked.binding_status, 'unavailable');
+    assert.match(JSON.stringify(blocked.unresolved), /external usepackage microtype/);
+  }
+
+  await writeFile(f.file, original);
+  const config = path.join(f.paper, 'microtype.cfg');
+  await writeFile(config, '% local configuration');
+  assert.equal((await bind()).binding_status, 'unavailable');
+  await rm(config);
+  const manifest = JSON.parse(await readFile(f.manifest, 'utf8'));
+  manifest.context_resolutions = { 'usepackage:microtype': 'local.sty' };
+  await writeFile(f.manifest, JSON.stringify(manifest));
+  await writeFile(path.join(f.paper, 'local.sty'), String.raw`\input{missing-config.def}`);
+  const explicit = await bind();
+  assert.equal(explicit.binding_status, 'unavailable');
+  assert.match(JSON.stringify(explicit.unresolved), /missing-config\.def/);
+});
+
+test('explicit minimum package releases require resolved context', async (t) => {
+  const f = await fixture(t, String.raw`\usepackage{amsmath}` + '\n[2020/01/01]\n');
+  const unresolved = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(unresolved.binding_status, 'unavailable');
+  assert.match(JSON.stringify(unresolved.unresolved), /external usepackage amsmath/);
+  await writeFile(path.join(f.paper, 'amsmath.sty'), '% explicitly resolved context');
+  const resolved = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(resolved.binding_status, 'needs-review');
+  assert.equal(resolved.dependency_policy, undefined);
+});
+
+test('section markup preserves literal scope and the audit reports later unknown controls', async (t) => {
+  const f = await fixture(t);
+  const original = (await readFile(f.file, 'utf8')).replace('A test argument.', String.raw`\section{Scope} A test argument.`);
+  await writeFile(f.file, original);
+  const known = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(known.binding_status, 'needs-review');
+  await writeFile(f.file, original.replace('\\section{Scope}', '\\section Scope'));
+  const missingTitle = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(missingTitle.binding_status, 'unavailable');
+  assert.match(JSON.stringify(missingTitle.unresolved), /expected a braced heading/);
+  await writeFile(f.file, String.raw`\renewcommand{\section}[1]{\otherheading{#1}}` + '\n' +
+    original.replace('A test argument.', String.raw`The controls $\unknownA$ and $\unknownB$.`));
+  const blocked = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  assert.equal(blocked.binding_status, 'unavailable');
+  for (const control of ['section', 'unknownA', 'unknownB']) assert.match(JSON.stringify(blocked.unresolved), new RegExp(control));
+  assert.ok(!(blocked.macro_projections as unknown[] | undefined)?.length);
+});
+
+test('unavailable bindings still report baseline drift without accepting old source evidence', async (t) => {
+  const f = await fixture(t, String.raw`\usepackage{missingcontext}` + '\n');
+  const bound = await bindSource(f.root, 'lem-trace', f.manifest, options);
+  const status = async () => ((await sourceStatus(f.root, 'lem-trace', options)).bindings as JsonObject[])[0];
+  assert.equal((await status()).baseline_matches_input, true);
+  await appendFile(f.file, '\n% changed source bytes\n');
+  const changed = await status();
+  assert.equal(changed.binding_status, 'unavailable');
+  assert.equal(changed.baseline_matches_input, false);
+  assert.notEqual(changed.alignment_input_hash, bound.alignment_input_hash);
+  const old = await reviewSource(f.root, String(bound.binding_id), { evidence: await attest(f.root, bound) }, options);
+  assert.equal(old.ok, false);
 });

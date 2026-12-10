@@ -28,10 +28,13 @@ function collect(child, input) {
  * fail on notation — and the project contract carries the rule that source is written with `$…$`.
  */
 const READER_FORMAT = 'markdown+fenced_divs+citations+tex_math_single_backslash';
-export async function readAst(file, { pandoc = process.env.PROOF_WORKBENCH_PANDOC || process.env.QMD_PROVER_PANDOC || 'pandoc' } = {}) {
+export async function readAst(file, { pandoc = process.env.PROOF_WORKBENCH_PANDOC || process.env.QMD_PROVER_PANDOC || 'pandoc', selfContainedMath = false } = {}) {
     let result;
     try {
-        const invocation = executableInvocation(pandoc, [`--from=${READER_FORMAT}`, '--to=json', file]);
+        const reader = selfContainedMath
+            ? READER_FORMAT + '-tex_math_single_backslash-latex_macros'
+            : READER_FORMAT;
+        const invocation = executableInvocation(pandoc, [`--from=${reader}`, '--to=json', file]);
         result = await collect(spawn(invocation.command, invocation.args, { stdio: ['ignore', 'pipe', 'pipe'] }));
     }
     catch (error) {
@@ -165,4 +168,47 @@ export function metaValue(value) {
     if (record.t === 'MetaBlocks')
         return inlineText(record.c);
     return record.c ?? value;
+}
+/** Convert an already selected, locally transcribed authored fragment with no file access. */
+export async function authoredTexToMarkdown(text, pandoc, resolvedReferences = new Set()) {
+    const opaquePrefix = 'ProofWorkbenchOpaqueControl';
+    if (text.includes(opaquePrefix))
+        throw new Error('Reserved control name in TeX fragment');
+    const blocked = new Set(['documentclass', 'LoadClass', 'LoadClassWithOptions', 'usepackage', 'RequirePackage',
+        'RequirePackageWithOptions', 'input', 'include', 'includeonly', 'InputIfFileExists', 'IfFileExists', '@input',
+        'subfile', 'import', 'subimport', 'includegraphics', 'VerbatimInput', 'lstinputlisting', 'bibliography']);
+    const originals = [];
+    const inert = text.replace(/\\(?:[a-zA-Z@]+|[^\r\n])/gu, (token) => {
+        if (!blocked.has(token.slice(1)))
+            return token;
+        const key = opaquePrefix + String.fromCharCode(...String(originals.length).split('').map((digit) => 65 + Number(digit)));
+        originals.push(token);
+        return '\\' + key;
+    });
+    const marker = new RegExp('\\\\' + opaquePrefix + '([A-J]+)', 'gu');
+    const restore = (value) => value.replace(marker, (_, digits) => originals[Number([...digits].map((digit) => digit.charCodeAt(0) - 65).join(''))]);
+    async function convert(args, input) {
+        const invocation = executableInvocation(pandoc, ['--sandbox', ...args]);
+        const result = await collect(spawn(invocation.command, invocation.args, { stdio: ['pipe', 'pipe', 'pipe'] }), input);
+        if (result.code !== 0)
+            throw new Error(`Pandoc could not convert authored TeX: ${result.stderr.trim()}`);
+        return result.stdout;
+    }
+    const ast = JSON.parse(await convert(['--from=latex+raw_tex-latex_macros-smart', '--to=json'], inert));
+    function literalize(value) {
+        if (!value || typeof value !== 'object')
+            return;
+        if (isRecord(value) && (value.t === 'RawInline' || value.t === 'RawBlock')) {
+            const raw = asString(asArray(value.c)[1]);
+            const ref = raw.match(/^\\(?:ref|eqref)\s*\{([^{}]+)\}$/u);
+            value.t = value.t === 'RawInline' ? 'Code' : 'CodeBlock';
+            value.c = [['', [], []], ref && resolvedReferences.has(ref[1]) ? ref[1] : restore(raw)];
+            return;
+        }
+        for (const child of Object.values(value))
+            literalize(child);
+    }
+    literalize(ast);
+    const markdown = await convert(['--from=json', '--to=markdown+tex_math_dollars', '--wrap=none'], JSON.stringify(ast));
+    return restore(markdown).trim().replace(/\$\$([\s\S]+?)\$\$/gu, (_, formula) => `\n\n$$\n${formula.trim()}\n$$\n\n`).trim();
 }

@@ -27,6 +27,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^24.13.3",
+    "katex": "0.16.47",
     "tsx": "^4.23.1",
     "typescript": "^5.9.3"
   }

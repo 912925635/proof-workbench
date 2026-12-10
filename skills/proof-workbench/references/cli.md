@@ -169,6 +169,7 @@ proof-workbench dependency ready [--print]
 proof-workbench dependency reused [--limit N] [--print]
 proof-workbench dependency search [QUERY] [filters] [--print]
 proof-workbench check staleness [--print]
+proof-workbench check math
 proof-workbench verification list
 proof-workbench verification show SUBMISSION_ID
 proof-workbench render [--allow-errors]
@@ -563,6 +564,32 @@ proof-workbench dependency search --depends-on @lem-key --direct     # immediate
 proof-workbench dependency search --frontier-of @thm-main-x --kind lemma
 proof-workbench dependency search --cycle-participant                # everything tangled in a cycle
 ```
+
+### `check math`
+
+Runs a read-only, JSON-only rendering audit. The checker uses Pandoc `Math` nodes parsed
+with dollar delimiters and document macro expansion disabled. Code blocks, inline code
+and escaped dollars do not contribute formulas. The supported command and environment
+subset is the shared standard math interface used by the default HTML and PDF setup.
+The checker calls KaTeX's public `renderToString` API with strict errors, trust disabled,
+bounded expansion and a fresh default macro context for each formula.
+
+Results give `status` (`compatible`, `findings` or `unavailable`), counts, the checker version,
+and any findings with the QMD file, formula ordinal and source. `latex_export: unchecked`
+indicates that no TeX compiler was invoked. Use `quarto render --to html --no-execute` and
+`quarto render --to pdf --no-execute` to test the project's actual exports and configuration.
+
+KaTeX is a development dependency in an engine checkout and optional for packaged
+installs. For a packaged POSIX install, install it under a separate prefix and add
+that prefix's `node_modules` to Node's module lookup path for this command:
+
+```sh
+npm install --prefix /path/to/local/checker --no-save katex
+NODE_PATH=/path/to/local/checker/node_modules proof-workbench check math
+```
+
+The command reports `unavailable` if the optional checker cannot load. It does not
+run verifiers, update verification caches, or edit user QMD, locks or Quarto configuration.
 
 ### `check staleness`
 

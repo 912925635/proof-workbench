@@ -65,12 +65,13 @@ export type Command =
   | { kind: 'dependency'; sub: 'reused'; limit?: number; print: boolean }
   | { kind: 'dependency'; sub: 'alternative-paths'; from: string; to: string; maxPaths?: number; maxDepth?: number; print: boolean }
   | { kind: 'dependency'; sub: 'search'; query?: string; filters: SearchFilters; print: boolean }
-  | { kind: 'check'; sub: 'staleness'; print: boolean }
+  | { kind: 'check'; sub: 'staleness' | 'math'; print: boolean }
   | { kind: 'verification'; sub: 'list' }
   | { kind: 'verification'; sub: 'show'; submissionId: string }
   | { kind: 'workbench'; action: 'sessions-list'; fact?: string }
   | { kind: 'workbench'; action: 'sessions-show'; id: string; source: 'events' | 'rollout' }
   | { kind: 'workbench'; action: 'sessions-resume'; id: string; launch: boolean }
+  | { kind: 'workbench'; action: 'sources-import'; file: string; target: string; selection?: string }
   | { kind: 'workbench'; action: 'sources-bind'; id: string; manifest: string }
   | { kind: 'workbench'; action: 'sources-status'; fact?: string }
   | { kind: 'workbench'; action: 'sources-review'; id: string; settings: { evidence?: string; backend?: string; model?: string; effort?: string; executable?: string } }
@@ -322,7 +323,11 @@ function parseDependency(rest: string[]): Command {
 function parseCheck(rest: string[]): Command {
   const parsed = presentation(rest);
   const [subcommand, ...tail] = parsed.args;
-  if (subcommand !== 'staleness') throw new Error('check requires the staleness subcommand. Run proof-workbench help check.');
+  if (subcommand === 'math') {
+    if (tail.length || parsed.print) throw new Error('check math accepts no options');
+    return { kind: 'check', sub: 'math', print: false };
+  }
+  if (subcommand !== 'staleness') throw new Error('check requires staleness or math. Run proof-workbench help check.');
   if (tail.length) throw new Error('check staleness accepts only --print');
   return { kind: 'check', sub: 'staleness', print: parsed.print };
 }
@@ -390,6 +395,12 @@ function parseWorkbench(rest: string[]): Command {
     const parsed = optionValues(tail, new Set(), new Set(['launch']));
     if (parsed.positionals.length !== 1) throw new Error('sessions resume requires an attempt ID');
     return { kind: 'workbench', action: 'sessions-resume', id: parsed.positionals[0], launch: parsed.options.launch === true };
+  }
+  if (group === 'sources' && sub === 'import') {
+    const parsed = optionValues(tail, new Set(['selection']), new Set());
+    if (parsed.positionals.length !== 2) throw new Error('sources import requires FILE LABEL [--selection FILE]');
+    return { kind: 'workbench', action: 'sources-import', file: parsed.positionals[0], target: parsed.positionals[1],
+      selection: optionString(parsed.options.selection) };
   }
   if (group === 'sources' && sub === 'bind') {
     const parsed = optionValues(tail, new Set(['manifest']), new Set());

@@ -219,8 +219,11 @@ proof-workbench inspect fact @ID --print      # check one fact and its transitiv
 proof-workbench inspect path workspace/       # check every fact under a file or folder
 proof-workbench dependency frontier @thm-main-godel-completeness --print
 proof-workbench check staleness --print       # audit verification caches without calling models or editing QMD
+proof-workbench check math                   # audit self-contained math formulas (optional KaTeX)
 proof-workbench render                        # emit generated status QMD, JSON report, and dependency graph SVG
 ```
+
+New Quarto configurations use KaTeX for HTML and retain the generated LaTeX on PDF export. The optional [formula audit](skills/proof-workbench/references/cli.md#check-math) checks the shared command subset independently of proof review.
 
 ### TeX–QMD source-faithful manuscript review
 

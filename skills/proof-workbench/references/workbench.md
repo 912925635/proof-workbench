@@ -56,18 +56,52 @@ proof-workbench workbench sources status @lem-example
 
 The first command returns a binding ID and alignment_input_hash. A binding is not an
 alignment conclusion. Status performs read-only compilation and never invokes a verifier.
+When the current input can be captured, `baseline_matches_input` reports
+whether it matches the binding baseline, including when unresolved context
+keeps `binding_status` unavailable.
 Selectors may instead use start_byte/end_byte: a half-open range in original UTF-8 bytes,
 including the BOM. Line numbers are one-based. Invalid UTF-8 boundaries, ambiguous labels
 and unbalanced environments are rejected. Comments and common verbatim regions are masked;
 the scanner does not execute TeX or expand arbitrary macros.
 
-Literal input/include files and project-local packages/classes are fingerprinted. Unresolved
-context makes the binding unavailable. Add explicit context_resolutions entries such as
-`"usepackage:local-math": "vendor/local-math.sty"`,
-`"documentclass:paper-class": "vendor/paper-class.cls"`, or
-`"input:\\chapterfile": "chapters/lemma.tex"`. Mapped files must be inside source_root.
-System packages are not fetched or silently declared resolved. Unsupported macro-generated
-labels require explicit byte spans. Source/context files must be UTF-8 TeX files.
+Literal input/include files, local packages/classes, and explicit context files are
+fingerprinted. Unresolved content dependencies, conditional source, and unknown controls
+in bound spans make a binding unavailable. Use `context_resolutions` to map dependencies
+to UTF-8 files inside `source_root`, for example
+`"usepackage:local-math": "vendor/local-math.sty"` or
+`"documentclass:paper-class": "vendor/paper-class.cls"`.
+
+An audited interface rule covers optionless stock `amsmath`, `amssymb`,
+`amsfonts`, `amsthm`, and `bm`. Stock `hyperref` can be omitted from recursive
+inspection for the default or supported color-only options when bound spans
+do not use its commands and the source has no relevant setup hooks. The
+stock `microtype` configuration with `protrusion=true,expansion=false` also has
+an audited interface when the bound spans have no page-number references and
+the source has no custom setup or nearby local configuration. An explicit
+minimum package release disables the stock interface shortcut. Other packages and classes
+need resolved context. A same-directory package file or
+explicit resolution takes precedence over these rules. If an older manifest
+mapped a stock package only to satisfy v0.3.0's scanner, remove that mapping
+to request the audited interface rule. Inspect the `dependency_policy` and
+`unresolved` fields before requesting a review.
+
+The importer records statically recognizable paper macros and previews expansion of
+unambiguous same-file, top-level preamble `\newcommand` definitions. Parameter uses
+must be grouped as `{#1}` etc. and invocations must supply braced arguments. Standard
+math commands retain their spelling. Optional arguments, redefinitions,
+recursive definitions, unproved cross-file scope, and dynamic TeX are unsupported.
+The output keeps the original statement and proof spans and only includes a preview
+when the context and all selected spans resolve.
+
+`bind` and `review` retain source audits and content-addressed macro maps under the
+ignored `.qmd-prover/workbench/v1/` directory. The definition map records source
+files and hashes, UTF-8 byte ranges, line numbers, signatures, parsed replacement
+text or unsupported reasons, and fingerprints. The same paper snapshot reuses its
+map. Editing a definition changes the source hash and invalidates affected receipts.
+`status` recomputes against live sources and can report a new map hash before a
+write command has saved that map. The audit preserves source text and can contain
+private manuscript material. Alignment evidence still compares the original text
+to the QMD, and a mathematical verdict remains a separate decision.
 
 Bindings are authored inputs in .qmd-prover/source-bindings.json. New project scaffolds
 whitelist this file. Existing custom gitignore files and AGENTS contracts are preserved;
@@ -266,3 +300,46 @@ render command also links to the workbench. The static view shows task execution
 math and manuscript states separately. Mathematical status comes from a current
 published snapshot. Native-session viewing and discussion commands are separate terminal
 actions. Static HTML does not launch apps, run models or control jobs.
+
+## Import authored TeX into a QMD project
+
+```sh
+proof-workbench workbench sources import paper.tex thm:example
+```
+
+The explicit command creates a private project under
+`.qmd-prover/workbench/v1/imports/`. Its JSON result reports the project,
+`imported.qmd`, `source-map.json`, and separate rendering, fidelity, and mathematics
+results. The source map retains the authored byte spans, macro definitions,
+fingerprints, and unresolved items. The current project is the source of
+verification configuration and any external-basis policy for the isolated import.
+
+Supply a labeled `theorem`, `lemma`, `proposition`, or `corollary` followed immediately
+by a `proof` environment. For a separated proof or inherited context, pass
+`--selection selection.json`. Selectors use a label or half-open UTF-8 byte offsets
+in the single supplied file:
+
+```json
+{
+  "proof_spans": [{"label": "proof:example"}],
+  "context_spans": [{"start_byte": 100, "end_byte": 251}]
+}
+```
+
+An optional `statement` selector overrides the positional label lookup. Selection
+does not add other TeX files. The importer reads visible authored definitions,
+expands supported paper-specific macros, then uses sandboxed Pandoc with its
+LaTeX macro expansion disabled. The importer does not follow inputs, open
+classes or packages, run TeX, or traverse the source-binding dependency scanner.
+Unknown or ambiguous authored controls and unresolved references are recorded
+for review. Simple theorem and proof wrappers are supported. Custom environments
+and complex optional headings may require preparing a supported authored fragment.
+
+The command runs the existing KaTeX check. With `verification.backend: codex` and
+an explicit `verification.model`, it uses native source alignment when the authored
+evidence is sufficient. Native fidelity can consume a model call and receives
+the supplied authored file and selected QMD. The existing mathematical checker
+runs only after a current positive alignment and a compatible rendering check.
+Review results follow the normal status model. A successful command can include
+pending, needs-review, or mismatch. Direct inspection of the isolated project
+continues to use the ordinary project commands and policies.

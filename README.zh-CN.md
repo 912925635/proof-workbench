@@ -219,8 +219,11 @@ proof-workbench inspect fact @ID --print      # 检查单条结果及其传递�
 proof-workbench inspect path workspace/       # 检查指定文件或目录下的所有事实
 proof-workbench dependency frontier @thm-main-godel-completeness --print
 proof-workbench check staleness --print       # 只读审计缓存是否过期（不调用模型，不改 QMD）
+proof-workbench check math                   # 审计自包含公式（需可选 KaTeX 检查器）
 proof-workbench render                        # 生成状态 QMD、JSON 报告与依赖图 SVG
 ```
+
+新建项目的 Quarto 配置使用 KaTeX 渲染 HTML，并在输出 PDF 时保留 LaTeX 源文件。[公式审计](skills/proof-workbench/references/cli.md#check-math)可独立检查公式是否使用共享命令子集。
 
 ### TeX–QMD 已有论文源文忠实性审查
 

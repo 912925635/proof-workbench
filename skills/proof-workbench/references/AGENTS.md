@@ -2,7 +2,7 @@
 
 Copy the managed block below into the root `AGENTS.md` of every mathematical project that uses ProofWorkbench (`proof-workbench`, compatible with legacy `qmd-prover`). Keep the block unchanged. Add project-specific organization, notation, and writing rules outside the managed block.
 
-<!-- qmd-prover-contract:start version=28 -->
+<!-- qmd-prover-contract:start version=29 -->
 
 ## Contents
 
@@ -135,7 +135,9 @@ Verification state lives in the project's exact verification cache and published
 
 Every QMD file has two readers: the compiler, which checks the mathematics, and Quarto, which renders the document a person reads. A file can satisfy the first and still render wrongly, so these rules are part of writing the source, not a later formatting pass.
 
-Write inline mathematics as `$…$` and display mathematics as `$$…$$` with the delimiters on their own lines. Never write `\(…\)` or `\[…\]`: the compiler accepts those, so every check still passes, but Quarto does not read single-backslash delimiters and renders the formula as literal parentheses or brackets. Convert any file that still uses them when you next edit it — except a protected main statement, which is the user's text: report the delimiters and let the user decide, since rewriting them changes the statement and breaks its lock.
+Write inline mathematics as `$…$` and display mathematics as `$$…$$` with the delimiters on their own lines. Use dollar delimiters for Quarto. The semantic compiler also recognizes single-backslash delimiters, which Quarto renders as literal parentheses or brackets. Convert any file that still uses them when you next edit it — except a protected main statement, which is the user's text: report the delimiters and let the user decide, since rewriting them changes the statement and breaks its lock.
+
+Write each formula using self-contained commands shared by KaTeX and standard LaTeX with `amsmath`, `amssymb`, and `bm`. Keep standard commands such as `\bm`, `\boldsymbol`, and `\mathbb`. Expand paper-specific shorthand only when its definition and scope are established. Run `proof-workbench check math` for the shared rendering subset, then use Quarto to check the actual HTML and PDF exports. Treat rendering diagnostics separately from mathematical and source-faithfulness verdicts.
 
 `init` writes a `_quarto.yml` that renders the project as a Quarto book into `.qmd-prover/site/book`. Keep that layout: a book is the only Quarto layout in which result numbering runs across the whole project and an `@id` reference resolves to a declaration in another file. Rendered as separate documents instead, each file numbers its results from 1 and every cross-file reference renders as a question mark.
 

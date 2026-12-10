@@ -147,6 +147,7 @@ dependency ready [--print]
 dependency reused [--limit N] [--print]
 dependency search [QUERY] [--kind KIND] [--status STATUS] [--set SET] [--origin ORIGIN] [--path PATH] [graph filters] [--print]
 check staleness [--print]
+check math
 verification list
 verification show SUBMISSION_ID
 render [--allow-errors]
@@ -589,6 +590,8 @@ upstream proof triggers global recomposition rather than downstream AI calls.
 Use `verification list` and `verification show` when you need to see exactly what the verifier was
 sent and what it answered.
 
+Use `proof-workbench workbench sources import FILE LABEL` to produce QMD and an auditable source map from authored TeX, then run the configured source and mathematical review gates. See [the import workflow](references/workbench.md#import-authored-tex-into-a-qmd-project).
+
 ## Rendering
 
 ```bash
@@ -607,10 +610,7 @@ Run the command for the requested output format from the book project root:
 # Generate the HTML proof book
 quarto render --to html --no-execute
 
-# Export the proof book as LaTeX source
-quarto render --to latex --no-execute
-
-# Generate the PDF (new projects retain the LaTeX source)
+# Generate the PDF and retain its complete LaTeX source
 quarto render --to pdf --no-execute
 ```
 
@@ -624,6 +624,12 @@ renders as a question mark. ProofWorkbench never rewrites that file, so maintain
 yourself: add each QMD file you create, in reading order, remove the entry when you delete the file,
 and keep `index.qmd` first as the book landing page. A file missing from the list is still compiled
 and checked; it is only absent from the rendered book.
+
+New books use KaTeX for HTML and standard LaTeX math packages for PDF. Keep formulas
+self-contained and preserve standard commands such as `\bm`, `\boldsymbol`, and `\mathbb`.
+Run `proof-workbench check math` for a read-only audit of the shared formula subset before exporting.
+Use actual Quarto HTML and PDF renders to verify export. See [the CLI reference](references/cli.md)
+for the optional KaTeX checker and its output.
 
 Write inline mathematics as `$…$` and display mathematics as `$$…$$` on their own lines. The
 compiler also accepts `\(…\)` and `\[…\]`, so such formulas pass every check, but Quarto does not

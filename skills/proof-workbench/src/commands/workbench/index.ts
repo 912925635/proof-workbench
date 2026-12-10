@@ -1,3 +1,4 @@
+import { importTex } from './import.js';
 import { spawn } from 'node:child_process';
 import { readFile, stat, readdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
@@ -133,6 +134,7 @@ export async function runWorkbench(root: string, command: Extract<Command, { kin
     case 'sessions-list': return listSessions(root, command.fact);
     case 'sessions-show': return showSession(root, command.id, command.source);
     case 'sessions-resume': return resumeSession(root, command.id, command.launch);
+    case 'sources-import': return importTex(root, command.file, command.target, command.selection, options);
     case 'sources-bind': return bindSource(root, command.id, command.manifest, options);
     case 'sources-status': return sourceStatus(root, command.fact, options);
     case 'sources-review': return reviewSource(root, command.id, command.settings, options);

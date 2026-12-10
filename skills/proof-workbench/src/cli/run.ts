@@ -8,6 +8,7 @@ import { renderProject } from '../commands/render/index.js';
 import { doctorProject } from '../commands/doctor/index.js';
 import { installSkillCommand } from '../commands/install/index.js';
 import { initializeProject } from '../commands/init/index.js';
+import { checkMath } from '../commands/check/math.js';
 import { checkStaleness } from '../commands/check/index.js';
 import { listVerifications, showVerification } from '../commands/verification/index.js';
 import { printReport } from './output/report.js';
@@ -141,7 +142,7 @@ export async function main(
           return command satisfies never;
       }
     case 'check':
-      emit(await checkStaleness(root, options), command.print);
+      emit(command.sub === 'math' ? await checkMath(root, options) : await checkStaleness(root, options), command.print);
       return;
     case 'verification':
       switch (command.sub) {

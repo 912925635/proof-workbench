@@ -226,7 +226,9 @@ function node(path) {
                 }
             };
         case 'check':
-            return { usage: ['proof-workbench check <command> [arguments]'], summary: 'Run read-only project audits that report without modifying QMD.', children: ['staleness'] };
+            return { usage: ['proof-workbench check <command> [arguments]'], summary: 'Run read-only project audits that report without modifying QMD.', children: ['staleness', 'math'] };
+        case 'check math':
+            return { usage: ['proof-workbench check math'], summary: 'Audit self-contained QMD formulas for KaTeX and the shared command subset.' };
         case 'check staleness':
             return { usage: ['proof-workbench check staleness [--print]'], summary: 'Audit verification cache freshness without modifying QMD.' };
         case 'verification':
@@ -272,7 +274,9 @@ function node(path) {
         case 'workbench sessions resume':
             return { usage: ['proof-workbench workbench sessions resume ATTEMPT_ID [--launch]'], summary: 'Describe a discussion launch; only --launch starts Codex. It never updates mathematical decisions.', positional: true };
         case 'workbench sources':
-            return { usage: ['proof-workbench workbench sources <command>'], children: ['bind', 'status', 'review'] };
+            return { usage: ['proof-workbench workbench sources <command>'], children: ['import', 'bind', 'status', 'review'] };
+        case 'workbench sources import':
+            return { usage: ['proof-workbench workbench sources import FILE LABEL [--selection FILE]'], summary: 'Import authored TeX into a private QMD project and run configured source and proof review.', positional: true };
         case 'workbench sources bind':
             return { usage: ['proof-workbench workbench sources bind @ID --manifest FILE'], summary: 'Register explicit TeX anchors and a QMD baseline without claiming alignment.', positional: true };
         case 'workbench sources status':

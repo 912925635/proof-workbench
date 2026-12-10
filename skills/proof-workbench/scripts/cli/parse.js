@@ -234,8 +234,13 @@ function parseDependency(rest) {
 function parseCheck(rest) {
     const parsed = presentation(rest);
     const [subcommand, ...tail] = parsed.args;
+    if (subcommand === 'math') {
+        if (tail.length || parsed.print)
+            throw new Error('check math accepts no options');
+        return { kind: 'check', sub: 'math', print: false };
+    }
     if (subcommand !== 'staleness')
-        throw new Error('check requires the staleness subcommand. Run proof-workbench help check.');
+        throw new Error('check requires staleness or math. Run proof-workbench help check.');
     if (tail.length)
         throw new Error('check staleness accepts only --print');
     return { kind: 'check', sub: 'staleness', print: parsed.print };
@@ -321,6 +326,13 @@ function parseWorkbench(rest) {
         if (parsed.positionals.length !== 1)
             throw new Error('sessions resume requires an attempt ID');
         return { kind: 'workbench', action: 'sessions-resume', id: parsed.positionals[0], launch: parsed.options.launch === true };
+    }
+    if (group === 'sources' && sub === 'import') {
+        const parsed = optionValues(tail, new Set(['selection']), new Set());
+        if (parsed.positionals.length !== 2)
+            throw new Error('sources import requires FILE LABEL [--selection FILE]');
+        return { kind: 'workbench', action: 'sources-import', file: parsed.positionals[0], target: parsed.positionals[1],
+            selection: optionString(parsed.options.selection) };
     }
     if (group === 'sources' && sub === 'bind') {
         const parsed = optionValues(tail, new Set(['manifest']), new Set());
