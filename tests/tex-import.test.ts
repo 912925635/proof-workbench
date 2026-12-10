@@ -123,3 +123,119 @@ test('unconfigured imports are pending; unresolved TeX remains visible without f
   assert.match(qmd, /mathbb\{N\}/);
   assert.doesNotMatch(qmd, /FORBIDDEN_SOURCE_SENTINEL/);
 });
+
+
+test('IEEEtran authored inputs resolve cross-file labels, preamble macros and proof titles', { skip: !hasPandoc }, async (t) => {
+  const f = await fixture(t, String.raw`\documentclass{IEEEtran}
+\usepackage{mathtools}
+\input{notation}
+\begin{document}
+\input{facts}
+\begin{figure}
+\input{artwork}
+\end{figure}
+\input{result}
+\end{document}
+`);
+  await writeFile(path.join(f.root, 'notation.tex'), String.raw`\newcommand{\mat}[1]{\bm{#1}}
+\newcommand{\CN}{\mathcal{CN}}
+\DeclareMathOperator{\tr}{tr}
+`);
+  await writeFile(path.join(f.root, 'facts.tex'), String.raw`\begin{lemma}\label{lem:context}
+\begin{equation}\label{eq:identity}
+\begin{split}
+x&=x,\\
+y&=y.
+\end{split}
+\end{equation}
+\end{lemma}
+`);
+  await writeFile(path.join(f.root, 'result.tex'), String.raw`\begin{proposition}[Identity]\label{prop:identity}
+For $\mat{x}\in\CN$, $\tr(\mat{\varGamma})=\tr(\mat{\varGamma})$.
+\end{proposition}
+\begin{IEEEproof}[Proof of Proposition~\ref{prop:identity}]
+Use \eqref{eq:identity} and Lemma~\ref{lem:context}.
+\end{IEEEproof}
+`);
+  await writeFile(path.join(f.root, 'artwork.tex'), String.raw`\includegraphics{not-read.pdf}`);
+  // A package of the same name must never be opened.
+  await writeFile(path.join(f.root, 'mathtools.sty'), Buffer.from([0xff, 0xfe]));
+  const log = await mockReviewer(f.root, true);
+  const result = f.run('prop:identity');
+  assert.equal(result.rendering.status, 'compatible', JSON.stringify(result.rendering));
+  assert.equal(result.fidelity.binding_status, 'aligned', JSON.stringify(result.fidelity));
+  assert.equal(result.mathematics.status, 'verified');
+  assert.equal(await readFile(log, 'utf8'), 'source\nmath\n');
+  const qmd = await readFile(result.qmd, 'utf8');
+  assert.ok(qmd.includes(String.raw`\bm{x}`));
+  assert.ok(qmd.includes(String.raw`\mathcal{CN}`));
+  assert.ok(qmd.includes(String.raw`\operatorname{tr}`));
+  assert.ok(qmd.includes(String.raw`\varGamma`));
+  assert.match(qmd, /Proof of Proposition/);
+  assert.match(qmd, /eq:identity/);
+  const map = JSON.parse(await readFile(result.source_map, 'utf8'));
+  assert.deepEqual(map.source_files.map((file: { file: string }) => file.file), ['artwork.tex', 'facts.tex', 'notation.tex', 'paper.tex', 'result.tex']);
+  assert.equal(map.statement.file, 'result.tex');
+  assert.equal(map.proofs[0].file, 'result.tex');
+  assert.equal(map.context.length, 1);
+  assert.equal(map.context[0].file, 'facts.tex');
+  assert.equal(map.context[0].selector.label, 'lem:context');
+  assert.ok(map.macro_definitions.every((definition: { file: string }) => definition.file === 'notation.tex'));
+});
+
+test('multi-file explicit proof and context selectors preserve source positions', { skip: !hasPandoc }, async (t) => {
+  const f = await fixture(t, String.raw`\documentclass{IEEEtran}
+\begin{document}
+\input{claim}
+\input{appendix}
+\end{document}
+`);
+  await writeFile(path.join(f.root, 'claim.tex'), String.raw`\begin{lemma}\label{lem:identity}
+$x=x$.
+\end{lemma}
+`);
+  await writeFile(path.join(f.root, 'appendix.tex'), String.raw`\begin{IEEEproof}[Proof of Lemma~\ref{lem:identity}]\label{proof:identity}
+Equality is reflexive.
+\end{IEEEproof}
+`);
+  await writeFile(path.join(f.root, 'selection.json'), JSON.stringify({ proof_spans: [{ file: 'appendix.tex', label: 'proof:identity' }] }));
+  const auto = f.run('lem:identity');
+  assert.equal(auto.fidelity.status, 'pending', JSON.stringify(auto.fidelity));
+  const autoMap = JSON.parse(await readFile(auto.source_map, 'utf8'));
+  assert.equal(autoMap.proofs[0].file, 'appendix.tex');
+  const result = f.run('lem:identity', ['--selection', 'selection.json']);
+  assert.equal(result.fidelity.status, 'pending', JSON.stringify(result.fidelity));
+  const map = JSON.parse(await readFile(result.source_map, 'utf8'));
+  assert.equal(map.statement.file, 'claim.tex');
+  assert.equal(map.proofs[0].file, 'appendix.tex');
+});
+
+test('missing or ambiguous cross-file mathematical context cannot dispatch review', { skip: !hasPandoc }, async (t) => {
+  const f = await fixture(t, String.raw`\documentclass{IEEEtran}
+\begin{document}
+\input{claim}
+\input{duplicate}
+\end{document}
+`);
+  await writeFile(path.join(f.root, 'claim.tex'), String.raw`\begin{equation}\label{eq:duplicate}
+x=x
+\end{equation}
+\begin{lemma}\label{lem:identity}
+$x=x$.
+\end{lemma}
+\begin{IEEEproof}
+Use \eqref{eq:duplicate} and \eqref{eq:missing}.
+\end{IEEEproof}
+`);
+  await writeFile(path.join(f.root, 'duplicate.tex'), String.raw`\begin{equation}\label{eq:duplicate}
+y=y
+\end{equation}
+`);
+  const log = await mockReviewer(f.root, true);
+  const result = f.run('lem:identity');
+  assert.equal(result.fidelity.status, 'needs-review');
+  assert.match(JSON.stringify(result.fidelity.unresolved), /eq:duplicate/);
+  assert.match(JSON.stringify(result.fidelity.unresolved), /eq:missing/);
+  assert.equal(result.mathematics.status, 'pending');
+  await assert.rejects(readFile(log, 'utf8'), { code: 'ENOENT' });
+});

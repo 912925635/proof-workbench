@@ -314,31 +314,43 @@ results. The source map retains the authored byte spans, macro definitions,
 fingerprints, and unresolved items. The current project is the source of
 verification configuration and any external-basis policy for the isolated import.
 
-Supply a labeled `theorem`, `lemma`, `proposition`, or `corollary` followed immediately
-by a `proof` environment. For a separated proof or inherited context, pass
-`--selection selection.json`. Selectors use a label or half-open UTF-8 byte offsets
-in the single supplied file:
+Supply the main authored TeX file and a label in a `theorem`, `lemma`,
+`proposition`, or `corollary` environment. The importer indexes literal
+`\\input`/`\\include` paths relative to the entry file's directory, within that
+directory, and preserves the original paths and byte offsets in a private
+`authored/` snapshot. It does not read package or class implementations.
+Only unambiguous authored source inclusions are followed; dynamic, unsafe,
+missing, cyclic or unsupported-scope inclusions remain diagnostics.
+
+An adjacent `proof` or `IEEEproof` is recognized, including optional titles.
+A unique proof title with a literal reference to the target label also selects a
+separated proof. When the selection is ambiguous, or the argument is elsewhere,
+pass `--selection selection.json`. Selectors accept a label or half-open UTF-8
+byte offsets, with an optional `file` relative to the entry directory:
 
 ```json
 {
-  "proof_spans": [{"label": "proof:example"}],
-  "context_spans": [{"start_byte": 100, "end_byte": 251}]
+  "proof_spans": [{"file": "appendix.tex", "label": "proof:example"}],
+  "context_spans": [{"file": "system.tex", "start_byte": 100, "end_byte": 251}]
 }
 ```
 
-An optional `statement` selector overrides the positional label lookup. Selection
-does not add other TeX files. The importer reads visible authored definitions,
-expands supported paper-specific macros, then uses sandboxed Pandoc with its
-LaTeX macro expansion disabled. The importer does not follow inputs, open
-classes or packages, run TeX, or traverse the source-binding dependency scanner.
-Unknown or ambiguous authored controls and unresolved references are recorded
-for review. Simple theorem and proof wrappers are supported. Custom environments
-and complex optional headings may require preparing a supported authored fragment.
+An optional `statement` selector overrides the positional label lookup. A label
+without a file is searched in the indexed authored files; byte offsets without a
+file refer to the entry file. Unique references to closed source environments
+are added as source context (not independently verified facts). Other references
+or inherited assumptions may require explicit context spans. Preamble definitions
+from the entry file or its literal preamble inputs can expand across files when
+their order and scope are unambiguous. Standard math commands are preserved,
+and simple `\\DeclareMathOperator` declarations are translated to `\\operatorname`.
+Sandboxed Pandoc runs with LaTeX macro expansion disabled. Unknown or ambiguous
+authored controls and unresolved references stay visible and cannot pass the
+fidelity gate. The importer does not execute TeX or traverse package dependencies.
 
 The command runs the existing KaTeX check. With `verification.backend: codex` and
 an explicit `verification.model`, it uses native source alignment when the authored
 evidence is sufficient. Native fidelity can consume a model call and receives
-the supplied authored file and selected QMD. The existing mathematical checker
+the captured authored files and selected QMD. The existing mathematical checker
 runs only after a current positive alignment and a compatible rendering check.
 Review results follow the normal status model. A successful command can include
 pending, needs-review, or mismatch. Direct inspection of the isolated project

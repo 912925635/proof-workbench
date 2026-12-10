@@ -24,6 +24,7 @@ export interface BindingSpec {
   proof_spans: SourceSelector[];
   context_files: string[];
   authored_context_spans?: SourceSelector[];
+  authored_entry_file?: string;
   context_resolutions: Record<string, string>;
   coverage_map: Array<{ source_index: number; qmd_ids: string[] }>;
 }
@@ -220,12 +221,12 @@ async function evaluateAlignmentInput(
   visit(factId);
   for (const row of spec.coverage_map) row.qmd_ids.forEach(visit);
   const sourceRoot = path.resolve(root, spec.source_root);
-  const authored = spec.authored_context_spans && await captureAuthoredTex(sourceRoot, spec.statement, spec.proof_spans, spec.authored_context_spans);
+  const authored = spec.authored_context_spans && await captureAuthoredTex(sourceRoot, spec.statement, spec.proof_spans, spec.authored_context_spans, spec.authored_entry_file);
   const statement = authored ? authored.statement : await resolveSpan(sourceRoot, spec.statement);
   const proofs = authored ? authored.proofs : await Promise.all(spec.proof_spans.map((span) => resolveSpan(sourceRoot, span)));
   const spans = [statement, ...proofs];
   const context = authored
-    ? { files: [authored.original], unresolved: authored.unresolved, dependency_policy: [] }
+    ? { files: authored.files, unresolved: authored.unresolved, dependency_policy: [] }
     : await sourceContext(sourceRoot, [...spans.map((span) => span.file), ...spec.context_files], spec.context_resolutions, spans);
   const macros = authored?.macros ?? auditSourceMacros(context.files, spans, context.unresolved.length === 0);
   const unresolved = authored ? [...authored.unresolved] : [...context.unresolved, ...macros.unresolved];

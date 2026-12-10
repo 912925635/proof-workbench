@@ -590,7 +590,7 @@ upstream proof triggers global recomposition rather than downstream AI calls.
 Use `verification list` and `verification show` when you need to see exactly what the verifier was
 sent and what it answered.
 
-Use `proof-workbench workbench sources import FILE LABEL` to produce QMD and an auditable source map from authored TeX, then run the configured source and mathematical review gates. See [the import workflow](references/workbench.md#import-authored-tex-into-a-qmd-project).
+Use `proof-workbench workbench sources import FILE LABEL` to produce QMD and an auditable source map from an authored TeX entry file and its literal source inputs, then run the configured source and mathematical review gates. It recognizes standard and IEEE proof environments; use explicit selectors when the proof or inherited context is ambiguous. See [the import workflow](references/workbench.md#import-authored-tex-into-a-qmd-project).
 
 ## Rendering
 

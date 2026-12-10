@@ -13,6 +13,7 @@ const commands = new Set(`
   hat widehat tilde widetilde bar vec dot ddot check breve acute grave mathring
   overrightarrow overleftarrow underset overset stackrel
   sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth
+  varGamma varDelta varTheta varLambda varXi varPi varSigma varUpsilon varPhi varPsi varOmega
   log ln lg exp lim limsup liminf sup inf max min arg det dim gcd hom ker deg Pr mod bmod pmod
   sum prod coprod int iint iiint oint limits nolimits
   cdot times div pm mp ast star circ bullet oplus ominus otimes oslash odot
@@ -37,7 +38,7 @@ const commands = new Set(`
 const symbols = new Set(['\\', '{', '}', '|', ',', ':', ';', '!', ' ', '_', '%', '&', '#', '$']);
 const environments = new Set([
   'matrix', 'pmatrix', 'bmatrix', 'Bmatrix', 'vmatrix', 'Vmatrix', 'smallmatrix',
-  'cases', 'aligned', 'alignedat', 'gathered', 'array'
+  'cases', 'aligned', 'alignedat', 'gathered', 'split', 'array'
 ]);
 
 /** TeX control words and control symbols, paired with literal environment names where present. */

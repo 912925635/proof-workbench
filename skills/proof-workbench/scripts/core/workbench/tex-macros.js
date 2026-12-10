@@ -10,7 +10,7 @@ const sourceStructure = new Set(`
 `.trim().split(/\s+/u));
 const sourceHeadings = new Set(['section', 'subsection', 'subsubsection']);
 const sourceEnvironments = new Set(`
-  theorem lemma proposition corollary definition remark example assumption proof
+  theorem lemma proposition corollary definition remark example assumption proof IEEEproof
   equation equation* align align* gather gather* multline multline* alignat alignat* split
   subequations eqnarray eqnarray* enumerate itemize description
 `.trim().split(/\s+/u));
@@ -61,7 +61,7 @@ function collectDefinitions(file, scan, unresolved) {
             groups += 1;
         if (command === 'endgroup' || command === 'egroup')
             groups -= 1;
-        if (authored && command && !reported.has(command) && (dynamicCommands.test(command) || definitionCommand.test(command))) {
+        if (authored && command && !reported.has(command) && ((dynamicCommands.test(command) && !standardMathCommand(command)) || definitionCommand.test(command))) {
             reported.add(command);
             const where = sourcePosition(file, token.index, token.index + literal.length);
             unresolved.add(`${file.file}:${where.line}: unsupported TeX control \\${command}`);
@@ -75,9 +75,10 @@ function collectDefinitions(file, scan, unresolved) {
         const lineBreak = file.text.indexOf('\n', afterName);
         const where = sourcePosition(file, token.index, body?.end ?? (lineBreak === -1 ? file.text.length : lineBreak));
         const parameters = arity ? Number(arity[1]) : 0;
-        const expansion = body ? scan.slice(body.start + 1, body.end - 1) : null;
+        let expansion = body ? scan.slice(body.start + 1, body.end - 1) : null;
         let reason;
-        if (kind !== 'newcommand')
+        const operator = kind === 'DeclareMathOperator';
+        if (kind !== 'newcommand' && !operator)
             reason = `unsupported definition form \\${kind}`;
         else if (!inPreamble || depth !== 0 || groups !== 0 || optionalDepth !== 0)
             reason = 'definition lacks proven top-level preamble scope';
@@ -89,10 +90,16 @@ function collectDefinitions(file, scan, unresolved) {
             [...expansion.matchAll(/#([1-9])/gu)].some((param) => Number(param[1]) > parameters || expansion.slice(param.index - 1, param.index + 3) !== `{#${param[1]}}`)) {
             reason = 'body uses math delimiters or unsupported parameter substitution';
         }
+        if (operator && !reason) {
+            if (arity || !/^[A-Za-z]+$/u.test(expansion))
+                reason = 'unsupported math operator body';
+            else
+                expansion = '\\operatorname' + (literal.startsWith('\\DeclareMathOperator*') ? '*' : '') + '{' + expansion + '}';
+        }
         if (standardMathCommand(name) || sourceStructure.has(name) || /^(?:documentclass|LoadClass|usepackage|RequirePackage|input|include)$/u.test(name)) {
             unresolved.add(`${file.file}:${where.line}: definition changes standard or source-locating control \\${name}`);
         }
-        const definition = { name: `\\${name}`, ...where, parameters: body && kind === 'newcommand' ? parameters : null,
+        const definition = { name: `\\${name}`, ...where, parameters: body && (kind === 'newcommand' || operator) ? parameters : null,
             expansion: reason ? null : expansion, ...(reason ? { reason } : {}) };
         found.push({ ...definition, fingerprint: sha256(JSON.stringify(definition)) });
     }
@@ -101,7 +108,7 @@ function collectDefinitions(file, scan, unresolved) {
 function separateControlWord(left, right) {
     return /\\[a-zA-Z]+$/u.test(left) && /^[a-zA-Z]/u.test(right) ? ' ' : '';
 }
-export function auditSourceMacros(files, spans, contextResolved = true, { allowPartialProjection = false } = {}) {
+export function auditSourceMacros(files, spans, contextResolved = true, { allowPartialProjection = false, definitionInScope } = {}) {
     const unresolved = new Set();
     const definitions = new Map();
     const theoremEnvironments = new Map();
@@ -147,7 +154,7 @@ export function auditSourceMacros(files, spans, contextResolved = true, { allowP
                             throw new Error(`ambiguous or redefined macro ${control}`);
                         if (definition.expansion === null)
                             throw new Error(`${control}: ${definition.reason}`);
-                        if (definition.file !== span.file || definition.end_byte > span.start_byte) {
+                        if (definitionInScope ? !definitionInScope(definition, span) : definition.file !== span.file || definition.end_byte > span.start_byte) {
                             throw new Error(`unproven definition order or file scope for ${control}`);
                         }
                         if (stack.includes(control))
